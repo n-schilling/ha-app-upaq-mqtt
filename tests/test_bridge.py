@@ -477,6 +477,64 @@ async def test_a_refused_login_leaves_the_connection_alone(ctx, tmp_path, monkey
     assert mqtt.last(CONNECTED) is None
 
 
+class RestartingProtect(SessionProtect):
+    """A console restarting for an update: unreachable a few times, then back."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = list(failures)
+
+    async def login(self):
+        if self.failures:
+            raise self.failures.pop(0)
+
+
+def recorded_pauses(monkeypatch):
+    pauses = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        pauses.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr("upaq_bridge.bridge.asyncio.sleep", sleep)
+    return pauses
+
+
+async def test_a_restarting_console_is_followed_again_within_a_minute(ctx, tmp_path, monkeypatch, caplog):
+    pauses = recorded_pauses(monkeypatch)
+    protect = RestartingProtect([ProtectError("GET /bootstrap failed with HTTP 502")] * 2
+                                + [ProtectError("console not reachable")] * 5
+                                + [ProtectError("GET /bootstrap answered no JSON (HTTP 200)")])
+    bridge, mqtt = session_bridge(ctx, tmp_path, protect)
+    task = asyncio.create_task(bridge.follow_protect())
+    try:
+        async with asyncio.timeout(2):
+            await protect.connected.wait()
+        assert pauses == [5, 15, 60, 60, 60, 60, 60, 60]
+        assert mqtt.last(CONNECTED) == "ON"
+        assert "ERROR" not in [r.levelname for r in caplog.records]
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+async def test_a_refused_login_waits_five_minutes(ctx, tmp_path, monkeypatch):
+    pauses = recorded_pauses(monkeypatch)
+    protect = RestartingProtect([AuthError("login refused (401)")])
+    bridge, _ = session_bridge(ctx, tmp_path, protect)
+    task = asyncio.create_task(bridge.follow_protect())
+    try:
+        async with asyncio.timeout(2):
+            await protect.connected.wait()
+        assert pauses == [300]
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 async def test_an_unexpected_error_does_not_stop_the_bridge(ctx, tmp_path, monkeypatch, caplog):
     bridge, mqtt = session_bridge(ctx, tmp_path, SessionProtect(RuntimeError("surprise")))
     await follow_until_retry(bridge, mqtt, monkeypatch)

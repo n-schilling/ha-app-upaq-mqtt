@@ -26,8 +26,11 @@ LOGGER = logging.getLogger(__name__)
 
 SENSOR_TYPE = "UP-AirQuality"
 FIRMWARE_FIELDS = ("firmwareVersion", "latestFirmwareVersion", "fwUpdateState")
-# Retry delays after errors, in seconds
-BACKOFF = (5, 15, 60, 300)
+# Retry delays after errors, in seconds: a console restarting for an update
+# is back within minutes, so the bridge follows it again within a minute
+BACKOFF = (5, 15, 60)
+# Pause after a refused login, so a wrong password cannot hammer the login
+AUTH_PAUSE = 300
 # Pause before reading the bootstrap again after sensors came or went, so a
 # flapping sensor cannot make the bridge hammer the console
 RESYNC_PAUSE = 5.0
@@ -552,7 +555,9 @@ class Bridge:
             except AuthError as err:
                 LOGGER.error("Protect: %s", err)
                 await self.offline()
-                failures = len(BACKOFF) - 1   # do not hammer the login
+                LOGGER.info("Logging in again in %d s", AUTH_PAUSE)
+                await asyncio.sleep(AUTH_PAUSE)
+                continue
             except ProtectError as err:
                 # Protect cannot be reached (network, HTTP error): the only case
                 # the connection sensor turns off

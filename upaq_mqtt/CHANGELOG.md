@@ -2,6 +2,16 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.4] - 2026-11-29
+
+### Fixed
+
+- A console restarting, e.g. for an update, no longer logs an error with a traceback: while it starts, Protect may answer with a page instead of data, which now counts as not reachable yet, like an HTTP 502
+
+### Changed
+
+- After the console was out of reach, the bridge tries again every minute instead of every 5 minutes, so the readings are back within a minute of the console's restart. A refused login still waits 5 minutes before the next one
+
 ## [2.5.3] - 2026-11-14
 
 ### Changed

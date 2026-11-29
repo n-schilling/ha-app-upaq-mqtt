@@ -251,7 +251,12 @@ class Protect:
                     raise AuthError("session expired")
                 if resp.status >= 300:
                     raise ProtectError(f"{method} {path} failed with HTTP {resp.status}")
-                return await resp.json(content_type=None)
+                try:
+                    return await resp.json(content_type=None)
+                except ValueError as err:
+                    # A console still starting answers 200 with an empty or
+                    # HTML body: not reachable yet, like a 502
+                    raise ProtectError(f"{method} {path} answered no JSON (HTTP {resp.status})") from err
         except TimeoutError as err:
             raise ProtectError(f"{method} {path}: no answer within {TIMEOUT.total:.0f} s") from err
         except aiohttp.ClientError as err:

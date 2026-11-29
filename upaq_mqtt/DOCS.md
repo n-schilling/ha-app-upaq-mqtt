@@ -90,7 +90,7 @@ stateDiagram-v2
     [*] --> Unavailable: app starting
     Unavailable --> On: logged in, following updates
     On --> Off: console unreachable, no answer within 30 s, HTTP error
-    Off --> On: reachable again (retried after 5 s, 15 s, 1 min, then every 5 min)
+    Off --> On: reachable again (retried after 5 s, 15 s, then every minute)
     On --> Unavailable: app stopped
     Off --> Unavailable: app stopped
     note right of On

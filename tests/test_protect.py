@@ -86,6 +86,7 @@ class FakeConsole:
         self.expired = False
         self.patches = []
         self.csrf_seen = []
+        self.bootstrap_body = None
 
     async def login(self, request):
         body = await request.json()
@@ -101,6 +102,8 @@ class FakeConsole:
 
     async def bootstrap(self, request):
         assert request.cookies.get("TOKEN")
+        if self.bootstrap_body is not None:
+            return web.Response(text=self.bootstrap_body, content_type="text/html")
         return web.json_response({"lastUpdateId": "u1", "sensors": []})
 
     async def patch(self, request):
@@ -138,6 +141,17 @@ async def test_login_bootstrap_and_updates(console):
     assert (await protect.bootstrap())["lastUpdateId"] == "u1"
     packets = [p async for p in protect.updates("u1")]
     assert decode_update(packets[0], "sensor", {"s1"})[1]["airQuality"]["co2"]["value"] == 701
+
+
+@pytest.mark.parametrize(("body", "error"), [("", "no object"), ("<html>starting</html>", "answered no JSON")])
+async def test_a_bootstrap_without_json_is_a_protect_error(console, body, error):
+    # What a console answers while it is still starting
+    fake, client = console
+    fake.bootstrap_body = body
+    protect = client()
+    await protect.login()
+    with pytest.raises(ProtectError, match=error):
+        await protect.bootstrap()
 
 
 async def test_wrong_password_is_an_auth_error(console):
