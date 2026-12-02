@@ -9,7 +9,7 @@
 
 A Home Assistant app that brings UniFi Protect UP-AirQuality sensors into Home Assistant through MQTT discovery: every reading as a sensor, vape detection and safe zones as binary sensors, optionally the LED ring and alert thresholds as controls. It follows Protect's update stream instead of polling and sends each reading only when it changed.
 
-Requires Home Assistant 2026.11 or later.
+Requires Home Assistant 2026.12 or later.
 
 ## Overview
 
