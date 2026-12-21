@@ -8,6 +8,15 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # The test tools in requirements_test.txt
+  - package-ecosystem: pip
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    groups:
+      test:
+        patterns: ["*"]
   - package-ecosystem: pip
     directory: /upaq_mqtt
     target-branch: dev

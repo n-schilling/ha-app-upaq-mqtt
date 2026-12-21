@@ -16,9 +16,10 @@ cd "$(dirname "$0")/.." || exit 2
 
 readonly IMAGE=upaq-mqtt:check
 readonly BROKER=upaq-mqtt-check-broker
-# Keep in step with ci.yaml
+# Keep in step with requirements_test.txt
 readonly RUFF_VERSION=0.17.8
-readonly TEST_PACKAGES=(pytest==9.2.0 pytest-aiohttp==1.1.1)
+# As in CI, only with the broker: without it the broker tests are skipped
+readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=88)
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
 readonly MOSQUITTO_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 
@@ -82,7 +83,7 @@ ruff_run() {
 venv() {
     [[ -x .venv/bin/python ]] || uv venv -q -p 3.14 .venv || return 1
     uv pip install -q -p .venv --require-hashes -r upaq_mqtt/requirements.txt &&
-        uv pip install -q -p .venv "${TEST_PACKAGES[@]}"
+        uv pip install -q -p .venv -r requirements_test.txt
 }
 unit_tests() {
     if $no_broker || ! $docker; then
@@ -102,7 +103,7 @@ unit_tests() {
     tls_port=$(docker port "$BROKER" 8883/tcp | head -n 1 | sed 's/.*://')
     sleep 1
     MQTT_TEST_HOST=127.0.0.1 MQTT_TEST_PORT="$port" MQTT_TEST_TLS_PORT="$tls_port" \
-        MQTT_TEST_CERTS="$certs" .venv/bin/pytest -q
+        MQTT_TEST_CERTS="$certs" .venv/bin/pytest -q "${COVERAGE[@]}"
     local result=$?
     ((result)) && docker logs "$BROKER"
     docker rm -f "$BROKER" > /dev/null

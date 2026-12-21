@@ -1,0 +1,5 @@
+# The test tools of CI and scripts/check.sh; Dependabot keeps them current
+pytest==9.2.0
+pytest-aiohttp==1.1.1
+pytest-cov==7.1.0
+ruff==0.17.8

@@ -52,7 +52,7 @@ jobs:
         # The app's packages with their hashes as in the image, then the tools
         run: |
           pip install --require-hashes -r upaq_mqtt/requirements.txt
-          pip install pytest==9.2.0 pytest-aiohttp==1.1.1 ruff==0.17.8
+          pip install -r requirements_test.txt
       - name: Ruff
         run: ruff check upaq_mqtt/rootfs/usr/lib/upaq_bridge tests
       - name: Start a broker
@@ -67,7 +67,10 @@ jobs:
         env:
           MQTT_TEST_HOST: localhost
           MQTT_TEST_TLS_PORT: "8883"
-        run: MQTT_TEST_CERTS="${RUNNER_TEMP}/certs" pytest -v
+        # The coverage reached, rounded down; raised with it, never lowered
+        run: |
+          MQTT_TEST_CERTS="${RUNNER_TEMP}/certs" pytest -v \
+            --cov=upaq_bridge --cov-report=term-missing --cov-fail-under=88
       - name: Broker log
         if: failure()
         run: docker logs broker
