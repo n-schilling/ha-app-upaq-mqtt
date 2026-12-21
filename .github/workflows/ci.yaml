@@ -52,7 +52,7 @@ jobs:
         # The app's packages with their hashes as in the image, then the tools
         run: |
           pip install --require-hashes -r upaq_mqtt/requirements.txt
-          pip install pytest==9.1.1 pytest-aiohttp==1.1.1 ruff==0.17.3
+          pip install pytest==9.2.0 pytest-aiohttp==1.1.1 ruff==0.17.8
       - name: Ruff
         run: ruff check upaq_mqtt/rootfs/usr/lib/upaq_bridge tests
       - name: Start a broker
@@ -62,7 +62,7 @@ jobs:
           docker run -d --name broker -p 1883:1883 -p 8883:8883 \
             -v "${PWD}/tests/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
             -v "${RUNNER_TEMP}/certs:/mosquitto/certs:ro" \
-            eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
+            eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
       - name: Test
         env:
           MQTT_TEST_HOST: localhost

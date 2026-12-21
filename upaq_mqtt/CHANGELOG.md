@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-21
+
+### Changed
+
+- Base image `base-python` 3.15-alpine3.24-2026.11.1 (bashio 0.20.0); idna 3.22 and multidict 7.3.0
+
 ## [2.6.0] - 2026-12-02
 
 ### Changed
