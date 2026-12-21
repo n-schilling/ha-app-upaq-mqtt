@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs locally what the CI workflow runs, so a push only confirms what already
-# passed here: the changelog check, shellcheck, ruff, the unit tests and the
-# tests against a real Mosquitto broker, the image build and its start without
-# options. Keep the steps in step with .github/workflows/ci.yaml.
+# passed here: the changelog check, the links of the documents, shellcheck,
+# ruff, the unit tests and the tests against a real Mosquitto broker with the
+# coverage, the image build and its start without options. Keep the steps in step with .github/workflows/ci.yaml.
 #
 # Usage: scripts/check.sh [--no-broker] [--no-image]
 #

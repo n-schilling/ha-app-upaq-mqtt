@@ -47,11 +47,11 @@ The [documentation](upaq_mqtt/DOCS.md) covers the options, the certificate check
    https://github.com/n-schilling/ha-app-upaq-mqtt
    ```
 
-2. Install **UP-AirQuality MQTT Bridge**, fill in the options and start it.
+2. Install **UP-AirQuality MQTT Bridge**, fill in the options and start it. The Supervisor pulls the image from the GitHub Container Registry.
 
 ## Development
 
-The bridge is a Python package in [`upaq_mqtt/rootfs/usr/lib/upaq_bridge`](upaq_mqtt/rootfs/usr/lib/upaq_bridge). `scripts/check.sh` runs what CI runs: the changelog check, shellcheck, ruff, the tests (with a Mosquitto broker in Docker, plain and with TLS), the image build and its start without options. It needs [uv](https://docs.astral.sh/uv/) and Docker:
+The bridge is a Python package in [`upaq_mqtt/rootfs/usr/lib/upaq_bridge`](upaq_mqtt/rootfs/usr/lib/upaq_bridge). `scripts/check.sh` runs what CI runs: the changelog check, the links of the README and the documents, shellcheck, ruff, the tests with their coverage (at least 95 %, with a Mosquitto broker in Docker, plain and with TLS), the image build and its start without options. The test tools are pinned in `requirements_test.txt`. It needs [uv](https://docs.astral.sh/uv/) and Docker:
 
 ```bash
 scripts/check.sh

@@ -7,6 +7,7 @@ All notable changes to this app are documented here. The format follows [Keep a 
 ### Changed
 
 - Base image `base-python` 3.15-alpine3.24-2026.11.1 (bashio 0.20.0); idna 3.22 and multidict 7.3.0
+- The MQTT port option says its defaults; the documentation explains the app's rights, the matching with UniFi Protect devices, new sensors, the retry after a refused login and two more MQTT error messages
 
 ## [2.6.0] - 2026-12-02
 

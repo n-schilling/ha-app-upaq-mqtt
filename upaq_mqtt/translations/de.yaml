@@ -30,6 +30,7 @@ configuration:
     description: Nur für einen Broker, den der Supervisor nicht kennt; leer nutzt die Mosquitto-Broker-App.
   mqtt_port:
     name: MQTT-Port
+    description: Nur mit MQTT-Host; leer nutzt 1883, mit TLS 8883.
   mqtt_username:
     name: MQTT-Benutzer
   mqtt_password:
