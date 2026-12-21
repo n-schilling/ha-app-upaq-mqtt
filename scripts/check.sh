@@ -83,7 +83,7 @@ ruff_run() {
     fi
 }
 venv() {
-    [[ -x .venv/bin/python ]] || uv venv -q -p 3.14 .venv || return 1
+    [[ -x .venv/bin/python ]] || uv venv -q -p 3.15 .venv || return 1
     uv pip install -q -p .venv --require-hashes -r upaq_mqtt/requirements.txt &&
         uv pip install -q -p .venv -r requirements_test.txt
 }
