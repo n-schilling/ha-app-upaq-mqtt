@@ -1,11 +1,13 @@
 """Option loading."""
 
+import io
 import json
 import ssl
 
 import pytest
 
-from upaq_bridge.config import ConfigError, load, normalize_host, tls_context
+from upaq_bridge import config
+from upaq_bridge.config import ConfigError, load, normalize_host, supervisor_mqtt, tls_context
 
 BASE = {"protect_host": "10.0.0.1", "protect_username": "bridge", "protect_password": "pw",
         "certificate_check": "pin", "certificate_fingerprint": "", "discovery_prefix": "homeassistant",
@@ -163,3 +165,57 @@ def test_bad_ca_is_named(tmp_path, name, match):
 def test_ca_without_tls_is_named(tmp_path):
     with pytest.raises(ConfigError, match="only used with TLS"):
         load(write(tmp_path, mqtt_host="broker.lan", mqtt_ca="ca.pem"), service)
+
+
+def test_blank_host_is_named(tmp_path):
+    with pytest.raises(ConfigError, match="set protect_host"):
+        load(write(tmp_path, protect_host="   "), service)
+
+
+# --- The broker of the Supervisor ---------------------------------------------------
+
+class Answer:
+    def __init__(self, body):
+        self._body = body
+
+    def __enter__(self):
+        return io.BytesIO(self._body)
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_supervisor_is_asked_for_its_broker(monkeypatch):
+    asked = []
+
+    def urlopen(req, timeout):
+        asked.append((req.full_url, req.get_header("Authorization"), timeout))
+        return Answer(json.dumps({"result": "ok", "data": service()}).encode())
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+    monkeypatch.setattr(config.urllib.request, "urlopen", urlopen)
+    assert supervisor_mqtt() == service()
+    assert asked == [("http://supervisor/services/mqtt", "Bearer token", 10)]
+
+
+def test_without_supervisor_a_broker_must_be_set(monkeypatch):
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    with pytest.raises(ConfigError, match="no MQTT broker set and no Supervisor"):
+        supervisor_mqtt()
+
+
+@pytest.mark.parametrize("answer", [
+    OSError("HTTP Error 400: Bad Request"),   # no broker app installed
+    b"<html>",
+    b'{"result": "error"}',
+])
+def test_no_broker_from_the_supervisor_says_what_to_do(monkeypatch, answer):
+    def urlopen(req, timeout):
+        if isinstance(answer, Exception):
+            raise answer
+        return Answer(answer)
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+    monkeypatch.setattr(config.urllib.request, "urlopen", urlopen)
+    with pytest.raises(ConfigError, match="install the Mosquitto broker app or set mqtt_host"):
+        supervisor_mqtt()

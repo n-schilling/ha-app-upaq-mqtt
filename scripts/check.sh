@@ -19,7 +19,7 @@ readonly BROKER=upaq-mqtt-check-broker
 # Keep in step with requirements_test.txt
 readonly RUFF_VERSION=0.17.8
 # As in CI, only with the broker: without it the broker tests are skipped
-readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=88)
+readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=95)
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
 readonly MOSQUITTO_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 

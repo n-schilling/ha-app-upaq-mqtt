@@ -70,7 +70,7 @@ jobs:
         # The coverage reached, rounded down; raised with it, never lowered
         run: |
           MQTT_TEST_CERTS="${RUNNER_TEMP}/certs" pytest -v \
-            --cov=upaq_bridge --cov-report=term-missing --cov-fail-under=88
+            --cov=upaq_bridge --cov-report=term-missing --cov-fail-under=95
       - name: Broker log
         if: failure()
         run: docker logs broker
