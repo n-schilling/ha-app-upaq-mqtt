@@ -1,6 +1,5 @@
 .DS_Store
-__pycache__/
-__pycache__/
-.pytest_cache/
-.venv/
 .ruff_cache/
+__pycache__/
+.venv/
+.pytest_cache/

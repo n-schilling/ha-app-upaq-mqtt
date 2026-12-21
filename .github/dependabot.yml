@@ -16,13 +16,6 @@ updates:
     groups:
       python:
         patterns: ["*"]
-    ignore:
-      # Pinned by Home Assistant itself (package_constraints.txt): moved by hand with each HA release.
-      # Not paho-mqtt: the app runs 2.2.0 on purpose, ahead of Home Assistant's 2.1.0
-      - dependency-name: aiohttp
-      - dependency-name: attrs
-      - dependency-name: propcache
-      - dependency-name: yarl
   # The base image in upaq_mqtt/Dockerfile
   - package-ecosystem: docker
     directory: /upaq_mqtt
