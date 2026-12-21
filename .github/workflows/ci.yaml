@@ -29,6 +29,8 @@ jobs:
           path: ./upaq_mqtt
       - name: Changelog has the version
         run: .github/scripts/changelog-section.sh upaq_mqtt/CHANGELOG.md "$(yq -r '.version' upaq_mqtt/config.yaml)" > /dev/null
+      - name: Links of the README and the documents
+        run: python3 .github/scripts/check-links.py
       - name: Shell scripts
         run: >-
           shellcheck --shell=bash --severity=warning

@@ -17,7 +17,9 @@ cd "$(dirname "$0")/.." || exit 2
 readonly IMAGE=upaq-mqtt:check
 readonly BROKER=upaq-mqtt-check-broker
 # Keep in step with requirements_test.txt
-readonly RUFF_VERSION=0.17.8
+# ruff in the version of requirements_test.txt, which Dependabot keeps current
+RUFF_VERSION=$(sed -n 's/^ruff==//p' requirements_test.txt)
+readonly RUFF_VERSION
 # As in CI, only with the broker: without it the broker tests are skipped
 readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=95)
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
@@ -122,6 +124,7 @@ start_without_options() {
 
 run "Changelog has the version $version" bash -c \
     '.github/scripts/changelog-section.sh upaq_mqtt/CHANGELOG.md "$1" > /dev/null' _ "$version"
+run "Links of the README and the documents" python3 .github/scripts/check-links.py
 run "Shell scripts" shellcheck_run
 run "Python" ruff_run
 run "Test environment" venv
