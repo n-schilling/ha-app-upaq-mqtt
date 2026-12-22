@@ -15,12 +15,12 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any
 
 import aiomqtt
 
 from . import discovery as d
-from .protect import AuthError, CertificateMismatch, Protect, ProtectError, decode_update
+from .jsontypes import Json, JsonObject, section
+from .protect import AuthError, Bootstrap, CertificateMismatch, Protect, ProtectError, decode_update
 
 LOGGER = logging.getLogger(__name__)
 
@@ -52,37 +52,38 @@ class Resync(Exception):
     """Sensors were added or removed in Protect: read the bootstrap again."""
 
 
-def deep_merge(base: dict, changes: dict) -> None:
+def deep_merge(base: JsonObject, changes: JsonObject) -> None:
     for field, value in changes.items():
-        if isinstance(value, dict) and isinstance(base.get(field), dict):
-            deep_merge(base[field], value)
+        current = base.get(field)
+        if isinstance(value, dict) and isinstance(current, dict):
+            deep_merge(current, value)
         else:
             base[field] = value
 
 
-def payload(value: Any) -> str:
+def payload(value: Json) -> str:
     """A reading as MQTT payload: 4.59, 656, or the text itself."""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return value if isinstance(value, str) else json.dumps(value)
 
 
-def display_names(devices: list[dict]) -> dict[str, str]:
+def display_names(devices: list[JsonObject]) -> dict[str, str]:
     """Device names by sensor key; equal names get the end of the MAC."""
-    names = {d.sensor_key(dev): dev.get("name") or "Protect Air Quality" for dev in devices}
+    names = {d.device_key(dev): str(dev.get("name") or "Protect Air Quality") for dev in devices}
     seen: dict[str, int] = {}
     for name in names.values():
         seen[name] = seen.get(name, 0) + 1
     return {key: f"{name} ({key[-6:]})" if seen[name] > 1 else name for key, name in names.items()}
 
 
-def is_connected(device: dict) -> bool:
+def is_connected(device: JsonObject) -> bool:
     if "isConnected" in device:
         return bool(device["isConnected"])
     return device.get("state", "CONNECTED") == "CONNECTED"
 
 
-def _component_topics(component: dict) -> list[str]:
+def _component_topics(component: JsonObject) -> list[str]:
     """The retained topics a discovery component reads, full or abbreviated."""
     return [
         t
@@ -113,15 +114,15 @@ class Bridge:
         self._controls = controls
         self._min_interval = min_interval
         self._store = store
-        self.sensors: dict[str, dict] = {}  # sensor key -> Protect device
-        self._ids: dict[str, str] = {}  # Protect id -> sensor key
+        self.sensors: dict[str, JsonObject] = {}  # sensor key -> Protect device
+        self._ids: dict[Json, str] = {}  # Protect id -> sensor key
         self._names: dict[str, str] = {}
         self._sent: dict[str, str] = {}  # topic -> last payload sent
         self._last: dict[str, float] = {}  # reading topic -> time sent
         self._pending: dict[str, str] = {}  # reading topic -> held payload
         self._wake = asyncio.Event()
         # sensor key -> entity -> (platform, the retained topics it reads)
-        self._announced: dict[str, dict[str, tuple[str, list[str]]]] = {}
+        self._announced: dict[str, dict[str, tuple[Json, list[str]]]] = {}
         self._commands: dict[str, str] = {}  # command topic -> newest payload
         self._command_ready = asyncio.Event()
         self._command_gap = command_gap
@@ -189,7 +190,7 @@ class Bridge:
             self._pending.pop(topic, None)
             self._last.pop(topic, None)
 
-    async def setup(self, bootstrap: dict) -> None:
+    async def setup(self, bootstrap: Bootstrap) -> None:
         devices = [
             dev
             for dev in bootstrap.get("sensors") or []
@@ -199,7 +200,7 @@ class Bridge:
             and d.sensor_key(dev)
         ]
         previous = set(self.sensors)
-        self.sensors = {d.sensor_key(dev): dev for dev in devices}
+        self.sensors = {d.device_key(dev): dev for dev in devices}
         self._ids = {dev["id"]: key for key, dev in self.sensors.items()}
         self._names = display_names(devices)
         LOGGER.info(
@@ -276,8 +277,8 @@ class Bridge:
         topic = d.device_topic(self._ctx.prefix, key)
         if before is not None or key not in self._announced:
             try:
-                held = (json.loads(before) if before else {}).get("components") or {}
-                old = {
+                held: JsonObject = (json.loads(before) if before else {}).get("components") or {}
+                old: dict[str, tuple[Json, list[str]]] = {
                     k: (v.get("platform") or v.get("p"), _component_topics(v))
                     for k, v in held.items()
                     if isinstance(v, dict)
@@ -286,15 +287,17 @@ class Bridge:
                 old = {}
         else:
             old = self._announced[key]
-        now = {k: (v["platform"], _component_topics(v)) for k, v in payload["components"].items()}
+        now: dict[str, tuple[Json, list[str]]] = {
+            k: (v["platform"], _component_topics(v)) for k, v in payload["components"].items()
+        }
         self._announced[key] = now
-        gone = {
+        gone: dict[str, JsonObject] = {
             k: {"platform": platform}
             for k, (platform, _) in old.items()
             if k not in now and platform
         }
         if gone:
-            removal = {**payload, "components": {**payload["components"], **gone}}
+            removal: d.DeviceMessage = {**payload, "components": {**payload["components"], **gone}}
             await self._send(topic, json.dumps(removal))
         await self._changed(topic, json.dumps(payload))
         # The retained states of removed entities go as well, so that nothing
@@ -306,7 +309,9 @@ class Bridge:
             await self._send(state_topic, "")
         self._forget(stale)
 
-    async def _update(self, key: str, changes: dict, now: float, initial: bool = False) -> None:
+    async def _update(
+        self, key: str, changes: JsonObject, now: float, initial: bool = False
+    ) -> None:
         """Publishes what changed on one sensor."""
         device = self.sensors[key]
         base = d.base_topic(key)
@@ -317,16 +322,15 @@ class Bridge:
         if "name" in changes and not initial:
             self._names = display_names(list(self.sensors.values()))
             await self._announce(key)
-        if isinstance(changes.get("airQuality"), dict):
+        if isinstance(air_quality := changes.get("airQuality"), dict):
             if not initial and any(
-                m in d.METRICS and m not in self._announced.get(key, {})
-                for m in changes["airQuality"]
+                m in d.METRICS and m not in self._announced.get(key, {}) for m in air_quality
             ):
                 await self._announce(key)  # a reading the sensor did not report before
-            for metric, entry in changes["airQuality"].items():
+            for metric, entry in air_quality.items():
                 if metric not in d.METRICS or not isinstance(entry, dict):
                     continue
-                full = device["airQuality"].get(metric) or {}
+                full = section(section(device, "airQuality"), metric)
                 if full.get("value") is not None:
                     await self._reading(f"{base}/{metric}", payload(full["value"]), now)
                 elif "value" in entry:
@@ -353,7 +357,7 @@ class Bridge:
         """Vape detection and the safe zones; sent at once, not throttled."""
         device = self.sensors[key]
         base = d.base_topic(key)
-        readings = device.get("airQuality") or {}
+        readings = section(device, "airQuality")
         vape = readings.get("vape")
         if isinstance(vape, dict) and vape.get("status") is not None:
             # Protect rates the vape index "safe" until it detects vaping, and
@@ -397,10 +401,10 @@ class Bridge:
     async def _settings(self, key: str) -> None:
         device = self.sensors[key]
         base = d.base_topic(key)
-        aqs = device.get("airQualitySettings") or {}
-        led = device.get("ledSettings") or {}
-        reverse = {v: k for k, v in d.LED_METRICS.items()}
-        values = {
+        aqs = section(device, "airQualitySettings")
+        led = section(device, "ledSettings")
+        reverse: dict[Json, str] = {v: k for k, v in d.LED_METRICS.items()}
+        values: JsonObject = {
             "led_brightness": aqs.get("ringLedBrightness"),
             "led_metric": reverse.get(aqs.get("ringLedMetric")),
             "status_light": None
@@ -415,12 +419,12 @@ class Bridge:
             if value is not None:
                 await self._changed(f"{base}/{name}/state", payload(value))
         for metric in d.event_metrics(device):
-            on = aqs[f"{metric}Settings"]["isEnabled"]
+            on = section(aqs, f"{metric}Settings")["isEnabled"]
             await self._changed(f"{base}/events/{metric}/state", "ON" if on else "OFF")
         if (sensitivity := d.vape_sensitivity(device)) is not None:
             await self._changed(f"{base}/vape_sensitivity/state", payload(sensitivity))
         for metric in d.threshold_metrics(device):
-            limits = aqs.get(f"{metric}Settings") or {}
+            limits = section(aqs, f"{metric}Settings")
             for bound, field in d.BOUNDS.items():
                 if limits.get(field) is not None:
                     await self._changed(
@@ -500,7 +504,7 @@ class Bridge:
             LOGGER.warning("Ignoring %s = %r: %s", topic, value, err)
             return
         try:
-            await self._protect.patch_sensor(device["id"], changes)
+            await self._protect.patch_sensor(str(device["id"]), changes)
         except ProtectError as err:
             LOGGER.error("Could not change %s: %s", self._names[key], err)
             return
@@ -509,7 +513,7 @@ class Bridge:
         LOGGER.info("%s: %s set to %s", self._names[key], "/".join(parts[2:-1]), state)
 
     @staticmethod
-    def _command(path: list[str], value: str, device: dict) -> tuple[dict, str, str]:
+    def _command(path: list[str], value: str, device: JsonObject) -> tuple[JsonObject, str, str]:
         def percent() -> int:
             number = float(value)
             if not 0 <= number <= 100:
@@ -581,11 +585,11 @@ class Bridge:
                 number = float(value)
                 if not low <= number <= high:
                     raise ValueError(f"not within {low} to {high}")
-                v: int | float = int(number) if number.is_integer() else number
+                limit = int(number) if number.is_integer() else number
                 return (
-                    {"airQualitySettings": {f"{metric}Settings": {d.BOUNDS[bound]: v}}},
+                    {"airQualitySettings": {f"{metric}Settings": {d.BOUNDS[bound]: limit}}},
                     f"thresh/{metric}/{bound}/state",
-                    payload(v),
+                    payload(limit),
                 )
         raise ValueError("unknown control")
 
@@ -597,7 +601,7 @@ class Bridge:
         await self._send(d.bridge_topic(self._ctx.prefix), json.dumps(d.bridge_payload(self._ctx)))
 
     # --- Protect session ---------------------------------------------------------
-    async def _bootstrap(self, reuse: bool) -> dict:
+    async def _bootstrap(self, reuse: bool) -> Bootstrap:
         """The bootstrap, with the current session when reuse is set."""
         if reuse:
             try:

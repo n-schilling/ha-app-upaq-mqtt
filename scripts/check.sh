@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs locally what the CI workflow runs, so a push only confirms what already
 # passed here: the changelog check, the links of the documents, shellcheck,
-# ruff, the unit tests and the tests against a real Mosquitto broker with the
+# ruff, mypy, the unit tests and the tests against a real Mosquitto broker with the
 # coverage, the image build, its start without options and through its init
 # with a broker and a stand-in console (the AppArmor profile only in CI).
 # Keep the steps in step with .github/workflows/ci.yaml.
@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.." || exit 2
 readonly IMAGE=upaq-mqtt:check
 readonly BROKER=upaq-mqtt-check-broker
 # As in CI, only with the broker: without it the broker tests are skipped
-readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=95)
+readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=96)
 readonly MOSQUITTO_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 
 no_broker=false
@@ -115,6 +115,8 @@ run "Links of the README and the documents" python3 .github/scripts/check-links.
 run "Shell scripts" shellcheck_run
 run "Python" ruff_run
 run "Test environment" venv
+# mypy over the app's own code (mypy.ini), against the packages of the image
+run "Strict typing" .venv/bin/mypy
 if $no_broker || ! $docker; then
     skipped+=("Tests against a real MQTT broker")
 fi

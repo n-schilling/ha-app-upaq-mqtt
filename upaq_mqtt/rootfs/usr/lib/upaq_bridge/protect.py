@@ -11,7 +11,7 @@ parsed.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Container
+from collections.abc import AsyncGenerator, Container
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -19,11 +19,13 @@ import logging
 from pathlib import Path
 import ssl
 import struct
-from typing import Any
+from typing import TypedDict, cast
 from urllib.parse import urlsplit
 import zlib
 
 import aiohttp
+
+from .jsontypes import Json, JsonObject
 
 LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +34,21 @@ FORMAT_JSON = 1
 # Largest frame accepted after inflating; sensor updates are a few hundred bytes
 MAX_INFLATED = 1024 * 1024
 TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+
+class Bootstrap(TypedDict, total=False):
+    """What the bridge reads of Protect's bootstrap."""
+
+    sensors: list[Json] | None
+    lastUpdateId: str
+
+
+class Action(TypedDict, total=False):
+    """The first frame of an update packet."""
+
+    action: str
+    modelKey: str
+    id: str
 
 
 class ProtectError(Exception):
@@ -114,7 +131,9 @@ def _frame(data: bytes, offset: int) -> tuple[bytes, int, int]:
     return payload, fmt, end
 
 
-def decode_update(data: bytes, model_key: str, ids: Container[str]) -> tuple[dict, dict] | None:
+def decode_update(
+    data: bytes, model_key: str, ids: Container[Json]
+) -> tuple[Action, JsonObject] | None:
     """Decodes an update packet if it concerns one of ids of model_key.
 
     Returns (action, changes), or None for packets of other devices, which
@@ -123,13 +142,14 @@ def decode_update(data: bytes, model_key: str, ids: Container[str]) -> tuple[dic
     payload, fmt, offset = _frame(data, 0)
     if fmt != FORMAT_JSON:
         return None
-    action = json.loads(payload)
-    if not isinstance(action, dict) or action.get("modelKey") != model_key:
+    frame: Json = json.loads(payload)
+    if not isinstance(frame, dict) or frame.get("modelKey") != model_key:
         return None
+    action = cast(Action, frame)
     if action.get("action") == "update" and action.get("id") not in ids:
         return None
     payload, fmt, _ = _frame(data, offset)
-    changes = json.loads(payload) if fmt == FORMAT_JSON else {}
+    changes: Json = json.loads(payload) if fmt == FORMAT_JSON else {}
     return action, changes if isinstance(changes, dict) else {}
 
 
@@ -280,7 +300,7 @@ class Protect:
                 await server_fingerprint(self._base) or "its SHA-256 fingerprint",
             )
 
-    async def _request(self, method: str, path: str, body: Any = None) -> Any:
+    async def _request(self, method: str, path: str, body: JsonObject | None = None) -> Json:
         headers = {"X-CSRF-Token": self._csrf} if self._csrf and method != "GET" else None
         try:
             async with self._session.request(
@@ -298,7 +318,8 @@ class Protect:
                 if resp.status >= 300:
                     raise ProtectError(f"{method} {path} failed with HTTP {resp.status}")
                 try:
-                    return await resp.json(content_type=None)
+                    answer: Json = await resp.json(content_type=None)
+                    return answer
                 except ValueError as err:
                     # A console still starting answers 200 with an empty or
                     # HTML body: not reachable yet, like a 502
@@ -312,13 +333,13 @@ class Protect:
                 f"{method} {path} failed: {err}"
             ) from err
 
-    async def bootstrap(self) -> dict:
+    async def bootstrap(self) -> Bootstrap:
         data = await self._request("GET", "/bootstrap")
         if not isinstance(data, dict):
             raise ProtectError("bootstrap is no object")
-        return data
+        return cast(Bootstrap, data)
 
-    async def patch_sensor(self, sensor_id: str, changes: dict) -> None:
+    async def patch_sensor(self, sensor_id: str, changes: JsonObject) -> None:
         """Writes changed settings; logs in again once if the session expired."""
         try:
             await self._request("PATCH", f"/sensors/{sensor_id}", changes)
@@ -326,7 +347,7 @@ class Protect:
             await self.login()
             await self._request("PATCH", f"/sensors/{sensor_id}", changes)
 
-    async def updates(self, last_update_id: str) -> AsyncIterator[bytes]:
+    async def updates(self, last_update_id: str) -> AsyncGenerator[bytes]:
         """Yields the binary update packets until the connection closes."""
         url = f"{self._base.replace('http', 'ws', 1)}/proxy/protect/ws/updates"
         try:

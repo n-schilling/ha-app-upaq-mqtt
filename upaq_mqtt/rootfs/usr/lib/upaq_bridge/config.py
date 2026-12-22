@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import ipaddress
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import ssl
+from typing import TypedDict
 from urllib.parse import urlsplit
 import urllib.request
 
@@ -22,6 +24,40 @@ CHECKS = ("pin", "accept_any", "public_ca")
 
 class ConfigError(Exception):
     """The options are incomplete or invalid."""
+
+
+class Options(TypedDict, total=False):
+    """/data/options.json; the Supervisor writes it by the schema in config.yaml."""
+
+    protect_host: str
+    protect_username: str
+    protect_password: str
+    certificate_check: str
+    certificate_fingerprint: str
+    verify_ssl: bool
+    mqtt_host: str
+    mqtt_port: int
+    mqtt_username: str
+    mqtt_password: str
+    mqtt_tls: bool
+    mqtt_ca: str
+    discovery_prefix: str
+    enable_controls: bool
+    min_interval: int
+    log_level: str
+
+
+class _MqttHost(TypedDict):
+    host: str
+
+
+class MqttService(_MqttHost, total=False):
+    """The broker as the Supervisor's API names it."""
+
+    port: int
+    username: str | None
+    password: str | None
+    ssl: bool
 
 
 @dataclass(frozen=True)
@@ -43,7 +79,7 @@ class Config:
     log_level: str
 
 
-def supervisor_mqtt() -> dict:
+def supervisor_mqtt() -> MqttService:
     """The broker the Supervisor knows, e.g. the Mosquitto broker app."""
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -53,7 +89,8 @@ def supervisor_mqtt() -> dict:
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.load(resp)["data"]
+            service: MqttService = json.load(resp)["data"]
+            return service
     except (OSError, ValueError, KeyError) as err:
         raise ConfigError(
             f"no MQTT broker available from the Supervisor ({err}); "
@@ -120,9 +157,13 @@ def is_ip_address(host: str) -> bool:
     return True
 
 
-def load(path: Path = OPTIONS, mqtt_service=supervisor_mqtt, ssl_dir: Path = SSL_DIR) -> Config:
+def load(
+    path: Path = OPTIONS,
+    mqtt_service: Callable[[], MqttService] = supervisor_mqtt,
+    ssl_dir: Path = SSL_DIR,
+) -> Config:
     try:
-        opts = json.loads(path.read_text())
+        opts: Options = json.loads(path.read_text())
     except (OSError, ValueError) as err:
         raise ConfigError(f"{path} not readable: {err}") from err
 
@@ -153,7 +194,7 @@ def load(path: Path = OPTIONS, mqtt_service=supervisor_mqtt, ssl_dir: Path = SSL
 
     if opts.get("mqtt_host"):
         tls = opts.get("mqtt_tls") is True
-        mqtt = {
+        mqtt: MqttService = {
             "host": opts["mqtt_host"],
             "port": opts.get("mqtt_port") or (8883 if tls else 1883),
             "username": opts.get("mqtt_username") or None,

@@ -61,6 +61,9 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
+      - name: Strict typing
+        # The app's own code (mypy.ini), against the packages of the image
+        run: mypy
       - name: Start a broker
         # 1883 plain, 8883 with TLS and a throwaway CA
         run: |
@@ -76,7 +79,7 @@ jobs:
         # The coverage reached, rounded down; raised with it, never lowered
         run: |
           MQTT_TEST_CERTS="${RUNNER_TEMP}/certs" pytest -v \
-            --cov=upaq_bridge --cov-report=term-missing --cov-fail-under=95
+            --cov=upaq_bridge --cov-report=term-missing --cov-fail-under=96
       - name: Broker log
         if: failure()
         run: docker logs broker

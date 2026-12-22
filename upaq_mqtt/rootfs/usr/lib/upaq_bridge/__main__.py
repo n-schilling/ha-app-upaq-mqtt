@@ -172,6 +172,7 @@ def main() -> None:
 
     async def main_task() -> None:
         task = asyncio.current_task()
+        assert task is not None  # a coroutine always runs in a task
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)

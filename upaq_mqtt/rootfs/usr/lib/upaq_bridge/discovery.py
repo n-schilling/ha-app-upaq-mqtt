@@ -8,12 +8,25 @@ carry over.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TypedDict
+
+from .jsontypes import Json, JsonObject, number, section
 
 BRIDGE_AVAILABILITY = "up_airquality/bridge/availability"
 # The bridge's own device: is it connected to the Protect API
 PROTECT_CONNECTED = "up_airquality/bridge/protect"
 SUPPORT_URL = "https://github.com/n-schilling/ha-app-upaq-mqtt"
+
+
+class DeviceMessage(TypedDict):
+    """The discovery message of a sensor."""
+
+    device: JsonObject
+    origin: JsonObject
+    availability: list[JsonObject]
+    availability_mode: str
+    qos: int
+    components: dict[str, JsonObject]
 
 
 @dataclass(frozen=True)
@@ -66,10 +79,10 @@ BOUNDS = {"low": "lowThreshold", "high": "highThreshold"}
 LED_METRICS = {"Air Quality": 1, "CO2": 0}
 
 
-def threshold_metrics(device: dict) -> list[str]:
+def threshold_metrics(device: JsonObject) -> list[str]:
     """Readings the sensor offers alert thresholds for, as Protect reports
     them: airQualitySettings.<reading>Settings with a low and a high threshold."""
-    settings = device.get("airQualitySettings") or {}
+    settings = section(device, "airQualitySettings")
     found = []
     for field, value in settings.items():
         reading = field.removesuffix("Settings")
@@ -83,10 +96,10 @@ def threshold_metrics(device: dict) -> list[str]:
     return found
 
 
-def safe_zone(device: dict, metric: str) -> tuple[float | None, float | None] | None:
+def safe_zone(device: JsonObject, metric: str) -> tuple[float | None, float | None] | None:
     """The safe zone set in Protect for a reading ("Add Safe Zone"), or None."""
-    settings = (device.get("airQualitySettings") or {}).get(f"{metric}Settings") or {}
-    low, high = settings.get(BOUNDS["low"]), settings.get(BOUNDS["high"])
+    settings = section(section(device, "airQualitySettings"), f"{metric}Settings")
+    low, high = number(settings, BOUNDS["low"]), number(settings, BOUNDS["high"])
     return None if low is None and high is None else (low, high)
 
 
@@ -95,9 +108,9 @@ def outside_safe_zone(value: float, zone: tuple[float | None, float | None]) -> 
     return (low is not None and value < low) or (high is not None and value > high)
 
 
-def event_metrics(device: dict) -> list[str]:
+def event_metrics(device: JsonObject) -> list[str]:
     """Readings with an "Events to Capture" switch: <reading>Settings.isEnabled."""
-    settings = device.get("airQualitySettings") or {}
+    settings = section(device, "airQualitySettings")
     return [
         field.removesuffix("Settings")
         for field, value in settings.items()
@@ -108,14 +121,13 @@ def event_metrics(device: dict) -> list[str]:
     ]
 
 
-def vape_sensitivity(device: dict) -> int | None:
-    value = ((device.get("airQualitySettings") or {}).get("vapeSensitivitySettings") or {}).get(
-        "sensitivity"
-    )
+def vape_sensitivity(device: JsonObject) -> float | None:
+    settings = section(section(device, "airQualitySettings"), "vapeSensitivitySettings")
+    value = settings.get("sensitivity")
     return value if isinstance(value, (int, float)) else None
 
 
-def sensor_key(device: dict) -> str | None:
+def sensor_key(device: JsonObject) -> str | None:
     """The sensor's MAC (or ID) without separators, lower case."""
     for field in ("mac", "id"):
         value = "".join(ch for ch in str(device.get(field) or "").lower() if ch.isalnum())
@@ -124,7 +136,15 @@ def sensor_key(device: dict) -> str | None:
     return None
 
 
-def mac_connection(device: dict) -> str | None:
+def device_key(device: JsonObject) -> str:
+    """The key of a sensor the bridge follows; it only follows those with one."""
+    key = sensor_key(device)
+    if key is None:
+        raise ValueError("sensor without MAC and ID")
+    return key
+
+
+def mac_connection(device: JsonObject) -> str | None:
     mac = sensor_key({"mac": device.get("mac")})
     if not mac or len(mac) != 12 or any(ch not in "0123456789abcdef" for ch in mac):
         return None
@@ -146,9 +166,9 @@ class Context:
     config_url: str | None
 
 
-def device_block(device: dict, name: str, ctx: Context) -> dict[str, Any]:
-    key = sensor_key(device)
-    block: dict[str, Any] = {
+def device_block(device: JsonObject, name: str, ctx: Context) -> JsonObject:
+    key = device_key(device)
+    block: JsonObject = {
         "identifiers": [f"up_airquality_{key}"],
         "name": name,
         "manufacturer": "Ubiquiti",
@@ -172,16 +192,16 @@ def legacy_filter(prefix: str, key: str) -> str:
     return f"{prefix}/+/protect_air_quality_{key}/+/config"
 
 
-def _entity(platform: str, key: str, uid: str, name: str, **extra: Any) -> dict[str, Any]:
+def _entity(platform: str, key: str, uid: str, name: str, **extra: Json) -> JsonObject:
     return {"platform": platform, "name": name, "unique_id": f"up_aq_{key}_{uid}", **extra}
 
 
-def reading_components(device: dict) -> dict[str, dict]:
+def reading_components(device: JsonObject) -> dict[str, JsonObject]:
     """One sensor per reading the device reports."""
-    key = sensor_key(device)
+    key = device_key(device)
     base = base_topic(key)
-    out: dict[str, dict] = {}
-    readings = device.get("airQuality") or {}
+    out: dict[str, JsonObject] = {}
+    readings = section(device, "airQuality")
     for metric_key, metric in METRICS.items():
         if not isinstance(readings.get(metric_key), dict):
             continue
@@ -202,14 +222,14 @@ def reading_components(device: dict) -> dict[str, dict]:
     return out
 
 
-def status_components(device: dict) -> dict[str, dict]:
+def status_components(device: JsonObject) -> dict[str, JsonObject]:
     """Vape detection, and per reading with a safe zone in Protect whether it
     is outside of it; both need read access only."""
-    key = sensor_key(device)
+    key = device_key(device)
     base = base_topic(key)
-    readings = device.get("airQuality") or {}
+    readings = section(device, "airQuality")
     on_off = {"payload_on": "ON", "payload_off": "OFF"}
-    out: dict[str, dict] = {}
+    out: dict[str, JsonObject] = {}
     if isinstance(readings.get("vape"), dict):
         out["vape_detected"] = _entity(
             "binary_sensor",
@@ -236,8 +256,8 @@ def status_components(device: dict) -> dict[str, dict]:
     return out
 
 
-def diagnostic_components(device: dict) -> dict[str, dict]:
-    key = sensor_key(device)
+def diagnostic_components(device: JsonObject) -> dict[str, JsonObject]:
+    key = device_key(device)
     base = base_topic(key)
     return {
         "firmware_version": _entity(
@@ -263,20 +283,20 @@ def diagnostic_components(device: dict) -> dict[str, dict]:
     }
 
 
-def control_components(device: dict) -> dict[str, dict]:
+def control_components(device: JsonObject) -> dict[str, JsonObject]:
     """The LED and threshold controls."""
-    key = sensor_key(device)
+    key = device_key(device)
     base = base_topic(key)
-    out: dict[str, dict] = {}
+    out: dict[str, JsonObject] = {}
 
-    def io(name: str) -> dict:
+    def io(name: str) -> JsonObject:
         return {
             "command_topic": f"{base}/{name}/set",
             "state_topic": f"{base}/{name}/state",
             "entity_category": "config",
         }
 
-    slider = {"min": 0, "max": 100, "step": 1, "mode": "slider"}
+    slider: JsonObject = {"min": 0, "max": 100, "step": 1, "mode": "slider"}
     switch = {"payload_on": "ON", "payload_off": "OFF"}
     out["led_brightness"] = _entity(
         "number",
@@ -374,9 +394,9 @@ def control_components(device: dict) -> dict[str, dict]:
     return out
 
 
-def device_payload(device: dict, name: str, ctx: Context, controls: bool) -> dict[str, Any]:
+def device_payload(device: JsonObject, name: str, ctx: Context, controls: bool) -> DeviceMessage:
     """The one discovery message of a sensor with all its entities."""
-    key = sensor_key(device)
+    key = device_key(device)
     components = {
         **reading_components(device),
         **status_components(device),
@@ -400,7 +420,7 @@ def device_payload(device: dict, name: str, ctx: Context, controls: bool) -> dic
 
 def state_topics(key: str) -> list[str]:
     """Every state topic a sensor may have, to remove a gone sensor."""
-    stub = {
+    stub: JsonObject = {
         "mac": key,
         "id": key,
         "airQuality": {m: {} for m in METRICS},
@@ -420,7 +440,11 @@ def state_topics(key: str) -> list[str]:
     }
     topics = [availability_topic(key)]
     for cfg in comps.values():
-        topics += [cfg[f] for f in ("state_topic", "json_attributes_topic") if f in cfg]
+        topics += [
+            topic
+            for f in ("state_topic", "json_attributes_topic")
+            if isinstance(topic := cfg.get(f), str)
+        ]
     return topics
 
 
@@ -428,9 +452,9 @@ def bridge_topic(prefix: str) -> str:
     return f"{prefix}/device/up_airquality_bridge/config"
 
 
-def bridge_payload(ctx: Context) -> dict[str, Any]:
+def bridge_payload(ctx: Context) -> JsonObject:
     """The bridge's own device with its Protect connection sensor."""
-    device: dict[str, Any] = {
+    device: JsonObject = {
         "identifiers": ["up_airquality_bridge"],
         "name": "UP-AirQuality MQTT Bridge",
         "manufacturer": "n-schilling",
