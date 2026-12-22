@@ -2,7 +2,9 @@
 # Runs locally what the CI workflow runs, so a push only confirms what already
 # passed here: the changelog check, the links of the documents, shellcheck,
 # ruff, the unit tests and the tests against a real Mosquitto broker with the
-# coverage, the image build and its start without options. Keep the steps in step with .github/workflows/ci.yaml.
+# coverage, the image build, its start without options and through its init
+# with a broker and a stand-in console (the AppArmor profile only in CI).
+# Keep the steps in step with .github/workflows/ci.yaml.
 #
 # Usage: scripts/check.sh [--no-broker] [--no-image]
 #
@@ -63,6 +65,7 @@ shell_scripts=(
     upaq_mqtt/rootfs/etc/s6-overlay/s6-rc.d/bridge/finish
     scripts/check.sh
     tests/make-certs.sh
+    tests/apparmor.sh
 )
 shellcheck_run() {
     if command -v shellcheck > /dev/null; then
@@ -137,7 +140,12 @@ if $no_image || ! $docker; then
 else
     run "Build" docker build -q --build-arg "BUILD_VERSION=$version" -t "$IMAGE" upaq_mqtt
     run "Start without options" start_without_options
+    # Without the profile: Docker Desktop's kernel has no AppArmor
+    run "Start through its init, with broker and console" \
+        tests/apparmor.sh "$IMAGE" "$MOSQUITTO_IMAGE" --no-apparmor
 fi
+
+skipped+=("AppArmor profile (CI only, needs a kernel with AppArmor)")
 
 echo "===================="
 # The ${arr[@]+"${arr[@]}"} form keeps an empty array from tripping `set -u` in the bash 3.2 of macOS

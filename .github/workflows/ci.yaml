@@ -38,6 +38,7 @@ jobs:
           upaq_mqtt/rootfs/etc/s6-overlay/s6-rc.d/bridge/finish
           scripts/check.sh
           tests/make-certs.sh
+          tests/apparmor.sh
 
   unit:
     name: Unit tests
@@ -115,3 +116,12 @@ jobs:
             --entrypoint python3 upaq-mqtt:test -m upaq_bridge 2>&1 || true)
           echo "${out}"
           grep -q '/data/options.json not readable' <<< "${out}"
+      - name: AppArmor profile
+        # The runner's kernel enforces AppArmor like Home Assistant OS: the
+        # whole app starts through its init under the profile, with a broker
+        # and a stand-in console; no DENIED line may be logged for it
+        run: |
+          sudo apparmor_parser -r -W upaq_mqtt/apparmor.txt
+          tests/apparmor.sh upaq-mqtt:test \
+            eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4 \
+            || { sudo dmesg | grep -i apparmor | tail -n 30; exit 1; }
