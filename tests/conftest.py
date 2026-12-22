@@ -1,16 +1,16 @@
 """Puts the bridge package on the path and provides the shared fakes."""
 
 import json
+from pathlib import Path
 import struct
 import sys
 import zlib
-from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "upaq_mqtt/rootfs/usr/lib"))
 
-from upaq_bridge import discovery as d  # noqa: E402
+from upaq_bridge import discovery as d
 
 KEY = "00005e005301"
 
@@ -31,9 +31,13 @@ def sensor(**extra):
             "co2": {"value": 655, "status": "good"},
             "pm2p5": {"value": 4.59, "status": "good"},
         },
-        "airQualitySettings": {"ringLedBrightness": 40, "ringLedMetric": 1,
-                               "nightModeEnabled": False, "nightModeBrightness": 10,
-                               "co2Settings": {"lowThreshold": 800, "highThreshold": 1400}},
+        "airQualitySettings": {
+            "ringLedBrightness": 40,
+            "ringLedMetric": 1,
+            "nightModeEnabled": False,
+            "nightModeBrightness": 10,
+            "co2Settings": {"lowThreshold": 800, "highThreshold": 1400},
+        },
         "ledSettings": {"isEnabled": True},
     }
     device.update(extra)
@@ -86,5 +90,8 @@ class FakeProtect:
 
 @pytest.fixture
 def ctx():
-    return d.Context(prefix="homeassistant", version="2.0.0",
-                     config_url="homeassistant://config/app/0123abcd_upaq_mqtt/info")
+    return d.Context(
+        prefix="homeassistant",
+        version="2.0.0",
+        config_url="homeassistant://config/app/0123abcd_upaq_mqtt/info",
+    )

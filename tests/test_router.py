@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 from conftest import KEY, FakeProtect, Recorder, sensor
+
 from upaq_bridge.__main__ import Router
 from upaq_bridge.bridge import Bridge
 
@@ -46,10 +47,21 @@ class SlowProtect(FakeProtect):
 
 async def started(protect, mqtt, tmp_path, ctx):
     router = Router(mqtt)
-    bridge = Bridge(Recorder(), protect, ctx, controls=True, min_interval=0,
-                    store=tmp_path / "sensors.json", migrate_wait=0, command_gap=0)
+    bridge = Bridge(
+        Recorder(),
+        protect,
+        ctx,
+        controls=True,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        migrate_wait=0,
+        command_gap=0,
+    )
     await bridge.setup({"sensors": [sensor()], "lastUpdateId": "u1"})
-    tasks = [asyncio.create_task(router.run(bridge, True)), asyncio.create_task(bridge.command_loop())]
+    tasks = [
+        asyncio.create_task(router.run(bridge, True)),
+        asyncio.create_task(bridge.command_loop()),
+    ]
     return router, tasks
 
 
@@ -60,7 +72,9 @@ async def test_a_retained_command_is_not_applied(ctx, tmp_path):
         mqtt.put(f"{BASE}/led_brightness/set", "10", retain=True)
         mqtt.put(f"{BASE}/led_brightness/set", "20")
         await asyncio.sleep(0.05)
-        assert protect.patches == [(sensor()["id"], {"airQualitySettings": {"ringLedBrightness": 20}})]
+        assert protect.patches == [
+            (sensor()["id"], {"airQualitySettings": {"ringLedBrightness": 20}})
+        ]
     finally:
         for task in tasks:
             task.cancel()
@@ -71,8 +85,10 @@ async def test_retained_messages_arrive_while_a_command_waits_for_protect(ctx, t
     router, tasks = await started(protect, mqtt, tmp_path, ctx)
     try:
         mqtt.put(f"{BASE}/led_brightness/set", "10")
-        await asyncio.sleep(0.01)                # the PATCH hangs now
-        collect = asyncio.create_task(router.retained(["homeassistant/device/#"], wait=0.05, quiet=0.05))
+        await asyncio.sleep(0.01)  # the PATCH hangs now
+        collect = asyncio.create_task(
+            router.retained(["homeassistant/device/#"], wait=0.05, quiet=0.05)
+        )
         await asyncio.sleep(0.01)
         mqtt.put("homeassistant/device/x/config", "{}", retain=True)
         assert await collect == {"homeassistant/device/x/config": "{}"}

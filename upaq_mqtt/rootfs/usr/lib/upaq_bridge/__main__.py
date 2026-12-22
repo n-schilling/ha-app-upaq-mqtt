@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
+from pathlib import Path
 import signal
 import sys
-from pathlib import Path
 
 import aiohttp
 import aiomqtt
 
-from . import config as cfg_module
-from . import discovery as d
+from . import config as cfg_module, discovery as d
 from .bridge import BACKOFF, Bridge
 from .protect import CertificateMismatch, PinStore, Protect
 
@@ -29,24 +29,45 @@ def last_will() -> aiomqtt.Will:
 
 async def run(cfg: cfg_module.Config) -> None:
     slug = os.environ.get("HOSTNAME", "upaq-mqtt").replace("-", "_")
-    ctx = d.Context(prefix=cfg.discovery_prefix, version=os.environ.get("APP_VERSION", "unknown"),
-                    config_url=f"homeassistant://config/app/{slug}/info"
-                    if os.environ.get("SUPERVISOR_TOKEN") else None)
+    ctx = d.Context(
+        prefix=cfg.discovery_prefix,
+        version=os.environ.get("APP_VERSION", "unknown"),
+        config_url=f"homeassistant://config/app/{slug}/info"
+        if os.environ.get("SUPERVISOR_TOKEN")
+        else None,
+    )
     # A broker with TLS: its certificate checked against mqtt_ca or the
     # system's CAs, and its host name
     tls = cfg_module.tls_context(cfg)
     will = last_will()
     failures = 0
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
-        protect = Protect(http, cfg.protect_host, cfg.protect_username, cfg.protect_password,
-                          cfg.certificate_check, cfg.certificate_fingerprint, PinStore(PINNED))
+        protect = Protect(
+            http,
+            cfg.protect_host,
+            cfg.protect_username,
+            cfg.protect_password,
+            cfg.certificate_check,
+            cfg.certificate_fingerprint,
+            PinStore(PINNED),
+        )
         while True:
             try:
-                async with aiomqtt.Client(cfg.mqtt_host, cfg.mqtt_port, username=cfg.mqtt_username,
-                                          password=cfg.mqtt_password, will=will,
-                                          tls_context=tls, identifier=f"{slug}-bridge") as mqtt:
-                    LOGGER.info("Connected to MQTT %s:%d%s", cfg.mqtt_host, cfg.mqtt_port,
-                                " with TLS" if tls else "")
+                async with aiomqtt.Client(
+                    cfg.mqtt_host,
+                    cfg.mqtt_port,
+                    username=cfg.mqtt_username,
+                    password=cfg.mqtt_password,
+                    will=will,
+                    tls_context=tls,
+                    identifier=f"{slug}-bridge",
+                ) as mqtt:
+                    LOGGER.info(
+                        "Connected to MQTT %s:%d%s",
+                        cfg.mqtt_host,
+                        cfg.mqtt_port,
+                        " with TLS" if tls else "",
+                    )
                     failures = 0
 
                     router = Router(mqtt)
@@ -54,9 +75,15 @@ async def run(cfg: cfg_module.Config) -> None:
                     async def publish(topic: str, value: str, retain: bool) -> None:
                         await mqtt.publish(topic, value, qos=1, retain=retain)
 
-                    bridge = Bridge(publish, protect, ctx, controls=cfg.enable_controls,
-                                    min_interval=cfg.min_interval, store=STORE,
-                                    retained=router.retained)
+                    bridge = Bridge(
+                        publish,
+                        protect,
+                        ctx,
+                        controls=cfg.enable_controls,
+                        min_interval=cfg.min_interval,
+                        store=STORE,
+                        retained=router.retained,
+                    )
                     await publish(d.BRIDGE_AVAILABILITY, "online", True)
                     await bridge.announce_bridge()
                     try:
@@ -68,10 +95,8 @@ async def run(cfg: cfg_module.Config) -> None:
                                 tasks.create_task(bridge.command_loop())
                     finally:
                         # A regular stop: the last will only covers a dying bridge
-                        try:
+                        with contextlib.suppress(aiomqtt.MqttError):
                             await asyncio.shield(publish(d.BRIDGE_AVAILABILITY, "offline", True))
-                        except aiomqtt.MqttError:
-                            pass
             except* aiomqtt.MqttError as group:
                 delay = BACKOFF[min(failures, len(BACKOFF) - 1)]
                 failures += 1
@@ -88,8 +113,9 @@ class Router:
         self._mqtt = mqtt
         self._collect: dict[str, str] | None = None
 
-    async def retained(self, filters: list[str], wait: float = 2.0, quiet: float = 0.5,
-                       longest: float = 10.0) -> dict[str, str]:
+    async def retained(
+        self, filters: list[str], wait: float = 2.0, quiet: float = 0.5, longest: float = 10.0
+    ) -> dict[str, str]:
         """Collects the retained messages: at least wait seconds, then until
         none came for quiet seconds, at most longest seconds in all."""
         collected: dict[str, str] = {}
@@ -117,8 +143,11 @@ class Router:
             await self._mqtt.subscribe("up_airquality/+/events/+/set", qos=1)
         async for message in self._mqtt.messages:
             topic = str(message.topic)
-            raw = message.payload.decode(errors="replace") if isinstance(message.payload, bytes) \
+            raw = (
+                message.payload.decode(errors="replace")
+                if isinstance(message.payload, bytes)
                 else str(message.payload or "")
+            )
             if topic.endswith("/config"):
                 if self._collect is not None and message.retain:
                     self._collect[topic] = raw
@@ -134,8 +163,11 @@ def main() -> None:
         logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
         LOGGER.error("%s", err)
         sys.exit(1)
-    logging.basicConfig(level=cfg.log_level, format="%(asctime)s %(levelname)s %(message)s",
-                        datefmt="%Y-%m-%d %H:%M:%S")
+    logging.basicConfig(
+        level=cfg.log_level,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
     logging.getLogger("aiomqtt").setLevel(logging.WARNING)
 
     async def main_task() -> None:

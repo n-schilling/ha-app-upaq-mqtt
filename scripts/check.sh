@@ -80,9 +80,9 @@ shellcheck_run() {
 }
 ruff_run() {
     if command -v ruff > /dev/null && [[ "$(ruff --version)" == "ruff $RUFF_VERSION" ]]; then
-        ruff check upaq_mqtt/rootfs/usr/lib/upaq_bridge tests
+        ruff check . && ruff format --check .
     else
-        uvx "ruff==$RUFF_VERSION" check upaq_mqtt/rootfs/usr/lib/upaq_bridge tests
+        uvx "ruff==$RUFF_VERSION" check . && uvx "ruff==$RUFF_VERSION" format --check .
     fi
 }
 venv() {

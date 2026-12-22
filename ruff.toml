@@ -1,2 +1,18 @@
+target-version = "py315"
+line-length = 100
+
 [lint]
-select = ["F", "E9", "B", "UP"]
+select = ["F", "E9", "B", "UP", "I", "ASYNC", "SIM", "RUF"]
+ignore = ["RUF012"]
+
+[lint.per-file-ignores]
+# Shared, unchanged in every app; its imports are sorted once all apps have these rules
+"tests/test_images.py" = ["I001"]
+
+[lint.isort]
+force-sort-within-sections = true
+known-first-party = ["upaq_bridge"]
+combine-as-imports = true
+split-on-trailing-comma = false
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+

@@ -8,29 +8,44 @@ import subprocess
 import zlib
 
 import aiohttp
-import pytest
 from aiohttp import web
-
 from conftest import frame, packet
-from upaq_bridge.protect import (AuthError, CertificateMismatch, CertificateUntrusted, PinStore, Protect,
-                                 ProtectError,
-                                 decode_update, format_fingerprint, server_fingerprint, ssl_check)
+import pytest
+
+from upaq_bridge.protect import (
+    AuthError,
+    CertificateMismatch,
+    CertificateUntrusted,
+    PinStore,
+    Protect,
+    ProtectError,
+    decode_update,
+    format_fingerprint,
+    server_fingerprint,
+    ssl_check,
+)
 
 ACTION = {"action": "update", "modelKey": "sensor", "id": "s1"}
 
 
 def test_decode_update_of_a_followed_sensor():
-    assert decode_update(packet(ACTION, {"airQuality": {"co2": {"value": 700}}}), "sensor", {"s1"}) == \
-        (ACTION, {"airQuality": {"co2": {"value": 700}}})
+    assert decode_update(
+        packet(ACTION, {"airQuality": {"co2": {"value": 700}}}), "sensor", {"s1"}
+    ) == (ACTION, {"airQuality": {"co2": {"value": 700}}})
 
 
 def test_decode_plain_frames():
-    assert decode_update(packet(ACTION, {"name": "x"}, deflate=False), "sensor", {"s1"})[1] == {"name": "x"}
+    assert decode_update(packet(ACTION, {"name": "x"}, deflate=False), "sensor", {"s1"})[1] == {
+        "name": "x"
+    }
 
 
 def test_other_devices_are_dropped_without_reading_their_changes():
     # A broken second frame proves it is never read
-    broken = frame({"action": "update", "modelKey": "camera", "id": "c1"}) + b"\x01\x01\x01\x00\x00\x00\x00\x09garbage"
+    broken = (
+        frame({"action": "update", "modelKey": "camera", "id": "c1"})
+        + b"\x01\x01\x01\x00\x00\x00\x00\x09garbage"
+    )
     assert decode_update(broken, "sensor", {"s1"}) is None
     other = frame({"action": "update", "modelKey": "sensor", "id": "s2"}) + b"junk"
     assert decode_update(other, "sensor", {"s1"}) is None
@@ -57,8 +72,10 @@ def test_broken_and_oversized_frames_raise_value_errors():
 
 
 def test_fingerprint_format():
-    assert format_fingerprint(b"x") == ("2D:71:16:42:B7:26:B0:44:01:62:7C:A9:FB:AC:32:F5:"
-                                        "C8:53:0F:B1:90:3C:C4:DB:02:25:87:17:92:1A:48:81")
+    assert format_fingerprint(b"x") == (
+        "2D:71:16:42:B7:26:B0:44:01:62:7C:A9:FB:AC:32:F5:"
+        "C8:53:0F:B1:90:3C:C4:DB:02:25:87:17:92:1A:48:81"
+    )
 
 
 async def test_no_fingerprint_without_tls():
@@ -76,12 +93,14 @@ def test_fingerprint_pins_the_certificate():
 class FakeConsole:
     def __init__(self):
         self.app = web.Application()
-        self.app.add_routes([
-            web.post("/api/auth/login", self.login),
-            web.get("/proxy/protect/api/bootstrap", self.bootstrap),
-            web.patch("/proxy/protect/api/sensors/{id}", self.patch),
-            web.get("/proxy/protect/ws/updates", self.updates),
-        ])
+        self.app.add_routes(
+            [
+                web.post("/api/auth/login", self.login),
+                web.get("/proxy/protect/api/bootstrap", self.bootstrap),
+                web.patch("/proxy/protect/api/sensors/{id}", self.patch),
+                web.get("/proxy/protect/ws/updates", self.updates),
+            ]
+        )
         self.logins = 0
         self.expired = False
         self.patches = []
@@ -93,7 +112,7 @@ class FakeConsole:
         if body["password"] != "right":
             return web.Response(status=401)
         if request.cookies.get("TOKEN") and not request.headers.get("X-CSRF-Token"):
-            return web.Response(status=403)   # what UniFi OS does
+            return web.Response(status=403)  # what UniFi OS does
         self.logins += 1
         resp = web.json_response({})
         resp.set_cookie("TOKEN", f"t{self.logins}")
@@ -128,14 +147,22 @@ async def console(aiohttp_server):
     fake = FakeConsole()
     server = await aiohttp_server(fake.app)
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
+
         def client(password="right"):
-            return Protect(http, "unused", "bridge", password, "public_ca",
-                           base_url=str(server.make_url("")).rstrip("/"))
+            return Protect(
+                http,
+                "unused",
+                "bridge",
+                password,
+                "public_ca",
+                base_url=str(server.make_url("")).rstrip("/"),
+            )
+
         yield fake, client
 
 
 async def test_login_bootstrap_and_updates(console):
-    fake, client = console
+    _, client = console
     protect = client()
     await protect.login()
     assert (await protect.bootstrap())["lastUpdateId"] == "u1"
@@ -143,7 +170,9 @@ async def test_login_bootstrap_and_updates(console):
     assert decode_update(packets[0], "sensor", {"s1"})[1]["airQuality"]["co2"]["value"] == 701
 
 
-@pytest.mark.parametrize(("body", "error"), [("", "no object"), ("<html>starting</html>", "answered no JSON")])
+@pytest.mark.parametrize(
+    ("body", "error"), [("", "no object"), ("<html>starting</html>", "answered no JSON")]
+)
 async def test_a_bootstrap_without_json_is_a_protect_error(console, body, error):
     # What a console answers while it is still starting
     fake, client = console
@@ -182,11 +211,29 @@ async def test_patch_sends_csrf_and_logs_in_again_once_expired(console):
 
 # --- TLS: a console with a self-signed certificate ----------------------------
 
+
 def self_signed(tmp_path, name):
     key, cert = tmp_path / f"{name}.key", tmp_path / f"{name}.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                    "-subj", "/CN=unifi.local", "-keyout", key, "-out", cert],
-                   check=True, capture_output=True)
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=unifi.local",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(cert, key)
     der = ssl.PEM_cert_to_DER_cert(cert.read_text())
@@ -206,8 +253,12 @@ async def tls_consoles(aiohttp_server, tmp_path):
         servers.append((str(server.make_url("")).rstrip("/"), fingerprint))
     store = PinStore(tmp_path / "certificate.json")
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
+
         def client(url, check="pin", fingerprint="", pins=store):
-            return Protect(http, "unused", "bridge", "right", check, fingerprint, pins, base_url=url)
+            return Protect(
+                http, "unused", "bridge", "right", check, fingerprint, pins, base_url=url
+            )
+
         yield client, store, servers
 
 
@@ -227,13 +278,13 @@ async def test_a_changed_certificate_is_a_mismatch_with_both_fingerprints(tls_co
     client, store, [(url_a, fp_a), (url_b, fp_b)] = tls_consoles
     await client(url_a).login()
     with pytest.raises(CertificateMismatch) as err:
-        await client(url_b).login()          # same console, new certificate
+        await client(url_b).login()  # same console, new certificate
     assert (err.value.pinned, err.value.presented) == (fp_a, fp_b)
-    assert store.load() == fp_a              # nothing pinned on its own
+    assert store.load() == fp_a  # nothing pinned on its own
 
 
 async def test_the_fingerprint_from_the_options_wins_and_is_kept(tls_consoles):
-    client, store, [(url_a, fp_a), (url_b, fp_b)] = tls_consoles
+    client, store, [(url_a, _), (url_b, fp_b)] = tls_consoles
     await client(url_a).login()
     # The admin copies the found fingerprint into the options
     await client(url_b, fingerprint=fp_b).login()
@@ -266,12 +317,13 @@ def test_pin_store_survives_a_broken_file(tmp_path):
 
 def test_a_pin_that_cannot_be_saved_is_kept_in_memory(tmp_path, caplog):
     store = PinStore(tmp_path / "missing" / "certificate.json")
-    store.save("AB:CD")                      # the folder does not exist
+    store.save("AB:CD")  # the folder does not exist
     assert "Could not save the pinned certificate" in caplog.text
     assert store.load() is None
 
 
 # --- A console that answers late or redirects -------------------------------------
+
 
 @pytest.fixture
 async def slow_console(aiohttp_server, monkeypatch):
@@ -292,15 +344,27 @@ async def slow_console(aiohttp_server, monkeypatch):
         return web.json_response({})
 
     app = web.Application()
-    app.add_routes([web.post("/api/auth/login", hang),
-                    web.get("/proxy/protect/api/bootstrap", hang),
-                    web.post("/redirect/api/auth/login", redirect),
-                    web.post("/elsewhere", other)])
+    app.add_routes(
+        [
+            web.post("/api/auth/login", hang),
+            web.get("/proxy/protect/api/bootstrap", hang),
+            web.post("/redirect/api/auth/login", redirect),
+            web.post("/elsewhere", other),
+        ]
+    )
     server = await aiohttp_server(app)
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
+
         def client(path=""):
-            return Protect(http, "unused", "bridge", "right", "public_ca",
-                           base_url=str(server.make_url(path)).rstrip("/"))
+            return Protect(
+                http,
+                "unused",
+                "bridge",
+                "right",
+                "public_ca",
+                base_url=str(server.make_url(path)).rstrip("/"),
+            )
+
         yield client, elsewhere
 
 
@@ -320,4 +384,4 @@ async def test_the_login_follows_no_redirect(slow_console):
     client, elsewhere = slow_console
     with pytest.raises(ProtectError, match="HTTP 307"):
         await client("/redirect").login()
-    assert elsewhere == []                   # the password went nowhere else
+    assert elsewhere == []  # the password went nowhere else

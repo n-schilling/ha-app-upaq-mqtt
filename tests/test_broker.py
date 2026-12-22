@@ -8,15 +8,15 @@ scripts/check.sh and CI start it, with MQTT_TEST_HOST (and MQTT_TEST_PORT).
 import asyncio
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import uuid
-from pathlib import Path
 
 import aiomqtt
+from conftest import FakeProtect, sensor
 import pytest
 
-from conftest import FakeProtect, sensor
 from upaq_bridge import discovery as d
 from upaq_bridge.__main__ import Router
 from upaq_bridge.bridge import Bridge
@@ -30,7 +30,7 @@ LIB = Path(__file__).resolve().parents[1] / "upaq_mqtt/rootfs/usr/lib"
 def new_mac():
     """A sensor of its own per test, so tests do not see each other's topics."""
     raw = uuid.uuid4().hex[:12]
-    return ":".join(raw[i:i + 2] for i in range(0, 12, 2)), raw
+    return ":".join(raw[i : i + 2] for i in range(0, 12, 2)), raw
 
 
 async def retained(topic, wait=1.0):
@@ -61,8 +61,16 @@ async def run_bridge(ctx, tmp_path, device, controls=False, protect=None):
     async def publish(topic, value, retain):
         await client.publish(topic, value, qos=1, retain=retain)
 
-    bridge = Bridge(publish, protect or FakeProtect(), ctx, controls=controls, min_interval=0,
-                    store=tmp_path / "sensors.json", retained=router.retained, migrate_wait=0.5)
+    bridge = Bridge(
+        publish,
+        protect or FakeProtect(),
+        ctx,
+        controls=controls,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        retained=router.retained,
+        migrate_wait=0.5,
+    )
     task = asyncio.gather(router.run(bridge, controls), bridge.command_loop())
     await asyncio.sleep(0.2)
     await bridge.setup({"sensors": [device], "lastUpdateId": "u1"})
@@ -93,7 +101,9 @@ async def test_hand_over_and_retained_states(ctx, tmp_path):
 async def test_commands_reach_protect(ctx, tmp_path):
     mac, key = new_mac()
     protect = FakeProtect()
-    client, _bridge, task = await run_bridge(ctx, tmp_path, sensor(mac=mac), controls=True, protect=protect)
+    client, _bridge, task = await run_bridge(
+        ctx, tmp_path, sensor(mac=mac), controls=True, protect=protect
+    )
     try:
         async with aiomqtt.Client(HOST, PORT, identifier=f"ha-{uuid.uuid4().hex[:8]}") as ha:
             await ha.publish(f"up_airquality/{key}/led_brightness/set", "55", qos=1)
@@ -101,7 +111,9 @@ async def test_commands_reach_protect(ctx, tmp_path):
             if protect.patches:
                 break
             await asyncio.sleep(0.1)
-        assert protect.patches == [(sensor()["id"], {"airQualitySettings": {"ringLedBrightness": 55}})]
+        assert protect.patches == [
+            (sensor()["id"], {"airQualitySettings": {"ringLedBrightness": 55}})
+        ]
         assert await retained(f"up_airquality/{key}/led_brightness/state") == "55"
     finally:
         await stop(client, task)
@@ -121,7 +133,9 @@ async def test_last_will_when_the_bridge_dies():
         "asyncio.run(main())\n"
     )
     env = {**os.environ, "PYTHONPATH": str(LIB)}
-    subprocess.run([sys.executable, "-c", code], env=env, check=False, timeout=30)
+    await asyncio.to_thread(
+        subprocess.run, [sys.executable, "-c", code], env=env, check=False, timeout=30
+    )
     for _ in range(20):
         if await retained(d.BRIDGE_AVAILABILITY) == "offline":
             break

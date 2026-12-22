@@ -9,11 +9,11 @@ they change. Commands from Home Assistant are written back to Protect.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import contextlib
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -84,15 +84,27 @@ def is_connected(device: dict) -> bool:
 
 def _component_topics(component: dict) -> list[str]:
     """The retained topics a discovery component reads, full or abbreviated."""
-    return [t for f in ("state_topic", "stat_t", "json_attributes_topic", "json_attr_t")
-            if isinstance(t := component.get(f), str) and t]
+    return [
+        t
+        for f in ("state_topic", "stat_t", "json_attributes_topic", "json_attr_t")
+        if isinstance(t := component.get(f), str) and t
+    ]
 
 
 class Bridge:
-    def __init__(self, publish: Publish, protect: Protect, ctx: d.Context, *,
-                 controls: bool, min_interval: int, store: Path,
-                 retained: Retained | None = None, migrate_wait: float = 2.0,
-                 command_gap: float = COMMAND_GAP) -> None:
+    def __init__(
+        self,
+        publish: Publish,
+        protect: Protect,
+        ctx: d.Context,
+        *,
+        controls: bool,
+        min_interval: int,
+        store: Path,
+        retained: Retained | None = None,
+        migrate_wait: float = 2.0,
+        command_gap: float = COMMAND_GAP,
+    ) -> None:
         self._publish = publish
         self._retained = retained
         self._migrate_wait = migrate_wait
@@ -101,16 +113,16 @@ class Bridge:
         self._controls = controls
         self._min_interval = min_interval
         self._store = store
-        self.sensors: dict[str, dict] = {}       # sensor key -> Protect device
-        self._ids: dict[str, str] = {}           # Protect id -> sensor key
+        self.sensors: dict[str, dict] = {}  # sensor key -> Protect device
+        self._ids: dict[str, str] = {}  # Protect id -> sensor key
         self._names: dict[str, str] = {}
-        self._sent: dict[str, str] = {}          # topic -> last payload sent
-        self._last: dict[str, float] = {}        # reading topic -> time sent
-        self._pending: dict[str, str] = {}       # reading topic -> held payload
+        self._sent: dict[str, str] = {}  # topic -> last payload sent
+        self._last: dict[str, float] = {}  # reading topic -> time sent
+        self._pending: dict[str, str] = {}  # reading topic -> held payload
         self._wake = asyncio.Event()
         # sensor key -> entity -> (platform, the retained topics it reads)
         self._announced: dict[str, dict[str, tuple[str, list[str]]]] = {}
-        self._commands: dict[str, str] = {}      # command topic -> newest payload
+        self._commands: dict[str, str] = {}  # command topic -> newest payload
         self._command_ready = asyncio.Event()
         self._command_gap = command_gap
 
@@ -167,7 +179,7 @@ class Bridge:
     def _known(self) -> set[str]:
         try:
             return set(json.loads(self._store.read_text()))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return set()
 
     def _forget(self, topics: list[str]) -> None:
@@ -178,29 +190,43 @@ class Bridge:
             self._last.pop(topic, None)
 
     async def setup(self, bootstrap: dict) -> None:
-        devices = [dev for dev in bootstrap.get("sensors") or []
-                   if isinstance(dev, dict) and dev.get("type") == SENSOR_TYPE
-                   and dev.get("id") and d.sensor_key(dev)]
+        devices = [
+            dev
+            for dev in bootstrap.get("sensors") or []
+            if isinstance(dev, dict)
+            and dev.get("type") == SENSOR_TYPE
+            and dev.get("id")
+            and d.sensor_key(dev)
+        ]
         previous = set(self.sensors)
         self.sensors = {d.sensor_key(dev): dev for dev in devices}
         self._ids = {dev["id"]: key for key, dev in self.sensors.items()}
         self._names = display_names(devices)
-        LOGGER.info("Following %d UP-AirQuality sensor(s): %s", len(self.sensors),
-                    ", ".join(self._names.values()) or "none")
+        LOGGER.info(
+            "Following %d UP-AirQuality sensor(s): %s",
+            len(self.sensors),
+            ", ".join(self._names.values()) or "none",
+        )
 
         # What the broker holds from earlier runs: the device messages, and
         # the single entity topics of the versions before 2.1.0
         prefix = self._ctx.prefix
         known = self._known() | previous | set(self.sensors)
-        filters = [f for key in known for f in (d.device_topic(prefix, key), d.legacy_filter(prefix, key))]
+        filters = [
+            f for key in known for f in (d.device_topic(prefix, key), d.legacy_filter(prefix, key))
+        ]
         held = await self._retained(filters) if self._retained and filters else {}
 
         def singles(key: str) -> list[str]:
             # <prefix>/<component>/<node>/<object>/config; the prefix may hold "/"
             node = f"protect_air_quality_{key}"
-            return [t for t, v in held.items()
-                    if v and t.startswith(f"{prefix}/")
-                    and t.removeprefix(f"{prefix}/").split("/")[1:2] == [node]]
+            return [
+                t
+                for t, v in held.items()
+                if v
+                and t.startswith(f"{prefix}/")
+                and t.removeprefix(f"{prefix}/").split("/")[1:2] == [node]
+            ]
 
         # Sensors removed from Protect since the last run: remove their entities
         for key in known - set(self.sensors):
@@ -208,8 +234,13 @@ class Bridge:
             for topic in [d.device_topic(prefix, key), *singles(key), *d.state_topics(key)]:
                 await self._send(topic, "")
             # Nothing held back may bring a value of it back later
-            self._forget([t for t in [*self._sent, *self._pending, *self._last]
-                          if t.startswith(f"{d.base_topic(key)}/")])
+            self._forget(
+                [
+                    t
+                    for t in [*self._sent, *self._pending, *self._last]
+                    if t.startswith(f"{d.base_topic(key)}/")
+                ]
+            )
             self._announced.pop(key, None)
         try:
             self._store.write_text(json.dumps(sorted(self.sensors)))
@@ -246,16 +277,22 @@ class Bridge:
         if before is not None or key not in self._announced:
             try:
                 held = (json.loads(before) if before else {}).get("components") or {}
-                old = {k: (v.get("platform") or v.get("p"), _component_topics(v))
-                       for k, v in held.items() if isinstance(v, dict)}
-            except (ValueError, AttributeError):
+                old = {
+                    k: (v.get("platform") or v.get("p"), _component_topics(v))
+                    for k, v in held.items()
+                    if isinstance(v, dict)
+                }
+            except ValueError, AttributeError:
                 old = {}
         else:
             old = self._announced[key]
         now = {k: (v["platform"], _component_topics(v)) for k, v in payload["components"].items()}
         self._announced[key] = now
-        gone = {k: {"platform": platform} for k, (platform, _) in old.items()
-                if k not in now and platform}
+        gone = {
+            k: {"platform": platform}
+            for k, (platform, _) in old.items()
+            if k not in now and platform
+        }
         if gone:
             removal = {**payload, "components": {**payload["components"], **gone}}
             await self._send(topic, json.dumps(removal))
@@ -274,14 +311,18 @@ class Bridge:
         device = self.sensors[key]
         base = d.base_topic(key)
         if initial or "isConnected" in changes or "state" in changes:
-            await self._changed(d.availability_topic(key), "online" if is_connected(device) else "offline")
+            await self._changed(
+                d.availability_topic(key), "online" if is_connected(device) else "offline"
+            )
         if "name" in changes and not initial:
             self._names = display_names(list(self.sensors.values()))
             await self._announce(key)
         if isinstance(changes.get("airQuality"), dict):
-            if not initial and any(m in d.METRICS and m not in self._announced.get(key, {})
-                                   for m in changes["airQuality"]):
-                await self._announce(key)   # a reading the sensor did not report before
+            if not initial and any(
+                m in d.METRICS and m not in self._announced.get(key, {})
+                for m in changes["airQuality"]
+            ):
+                await self._announce(key)  # a reading the sensor did not report before
             for metric, entry in changes["airQuality"].items():
                 if metric not in d.METRICS or not isinstance(entry, dict):
                     continue
@@ -294,15 +335,18 @@ class Bridge:
                     self._pending.pop(f"{base}/{metric}", None)
                     await self._changed(f"{base}/{metric}", UNKNOWN)
                 if full.get("status") is not None:
-                    await self._changed(f"{base}/{metric}/attributes",
-                                        json.dumps({"status": full["status"]}))
+                    await self._changed(
+                        f"{base}/{metric}/attributes", json.dumps({"status": full["status"]})
+                    )
         if "airQualitySettings" in changes and not initial:
-            await self._announce(key)   # safe zones and switches may have come or gone
+            await self._announce(key)  # safe zones and switches may have come or gone
         if initial or "airQuality" in changes or "airQualitySettings" in changes:
             await self._status(key)
         if initial or any(f in changes for f in FIRMWARE_FIELDS):
             await self._firmware(key)
-        if self._controls and (initial or "airQualitySettings" in changes or "ledSettings" in changes):
+        if self._controls and (
+            initial or "airQualitySettings" in changes or "ledSettings" in changes
+        ):
             await self._settings(key)
 
     async def _status(self, key: str) -> None:
@@ -315,17 +359,28 @@ class Bridge:
             # Protect rates the vape index "safe" until it detects vaping, and
             # "unknown" while the reading is switched off
             status = vape["status"]
-            state = "OFF" if status == "safe" else UNKNOWN if status == "unknown" or vape.get("value") is None else "ON"
+            state = (
+                "OFF"
+                if status == "safe"
+                else UNKNOWN
+                if status == "unknown" or vape.get("value") is None
+                else "ON"
+            )
             await self._changed(f"{base}/vape_detected", state)
         for metric in d.threshold_metrics(device):
             zone = d.safe_zone(device, metric)
             entry = readings.get(metric)
             if not zone or not isinstance(entry, dict):
                 continue
-            await self._changed(f"{base}/{metric}/safe_zone", json.dumps({"low": zone[0], "high": zone[1]}))
+            await self._changed(
+                f"{base}/{metric}/safe_zone", json.dumps({"low": zone[0], "high": zone[1]})
+            )
             value = entry.get("value")
-            state = UNKNOWN if not isinstance(value, (int, float)) else (
-                "ON" if d.outside_safe_zone(value, zone) else "OFF")
+            state = (
+                UNKNOWN
+                if not isinstance(value, (int, float))
+                else ("ON" if d.outside_safe_zone(value, zone) else "OFF")
+            )
             await self._changed(f"{base}/{metric}/outside_safe_zone", state)
 
     async def _firmware(self, key: str) -> None:
@@ -334,7 +389,9 @@ class Bridge:
         fw, latest = device.get("firmwareVersion"), device.get("latestFirmwareVersion")
         if fw:
             await self._changed(f"{base}/firmware_version/state", str(fw))
-        update = device.get("fwUpdateState") not in (None, "upToDate") or bool(latest and fw and latest != fw)
+        update = device.get("fwUpdateState") not in (None, "upToDate") or bool(
+            latest and fw and latest != fw
+        )
         await self._changed(f"{base}/firmware_update/state", "ON" if update else "OFF")
 
     async def _settings(self, key: str) -> None:
@@ -346,8 +403,12 @@ class Bridge:
         values = {
             "led_brightness": aqs.get("ringLedBrightness"),
             "led_metric": reverse.get(aqs.get("ringLedMetric")),
-            "status_light": None if led.get("isEnabled") is None else ("ON" if led["isEnabled"] else "OFF"),
-            "night_mode": None if aqs.get("nightModeEnabled") is None else ("ON" if aqs["nightModeEnabled"] else "OFF"),
+            "status_light": None
+            if led.get("isEnabled") is None
+            else ("ON" if led["isEnabled"] else "OFF"),
+            "night_mode": None
+            if aqs.get("nightModeEnabled") is None
+            else ("ON" if aqs["nightModeEnabled"] else "OFF"),
             "night_brightness": aqs.get("nightModeBrightness"),
         }
         for name, value in values.items():
@@ -362,7 +423,9 @@ class Bridge:
             limits = aqs.get(f"{metric}Settings") or {}
             for bound, field in d.BOUNDS.items():
                 if limits.get(field) is not None:
-                    await self._changed(f"{base}/thresh/{metric}/{bound}/state", payload(limits[field]))
+                    await self._changed(
+                        f"{base}/thresh/{metric}/{bound}/state", payload(limits[field])
+                    )
 
     async def handle_packet(self, data: bytes) -> None:
         try:
@@ -451,7 +514,7 @@ class Bridge:
             number = float(value)
             if not 0 <= number <= 100:
                 raise ValueError("not within 0 to 100")
-            return int(round(number))
+            return round(number)
 
         def on_off() -> bool:
             if value.upper() not in ("ON", "OFF"):
@@ -461,32 +524,56 @@ class Bridge:
         match path:
             case ["led_brightness"]:
                 v = percent()
-                return {"airQualitySettings": {"ringLedBrightness": v}}, "led_brightness/state", str(v)
+                return (
+                    {"airQualitySettings": {"ringLedBrightness": v}},
+                    "led_brightness/state",
+                    str(v),
+                )
             case ["led_metric"]:
-                return ({"airQualitySettings": {"ringLedMetric": d.LED_METRICS[value]}},
-                        "led_metric/state", value)
+                return (
+                    {"airQualitySettings": {"ringLedMetric": d.LED_METRICS[value]}},
+                    "led_metric/state",
+                    value,
+                )
             case ["status_light"]:
                 on = on_off()
-                return {"ledSettings": {"isEnabled": on}}, "status_light/state", "ON" if on else "OFF"
+                return (
+                    {"ledSettings": {"isEnabled": on}},
+                    "status_light/state",
+                    "ON" if on else "OFF",
+                )
             case ["night_mode"]:
                 on = on_off()
-                return ({"airQualitySettings": {"nightModeEnabled": on}}, "night_mode/state",
-                        "ON" if on else "OFF")
+                return (
+                    {"airQualitySettings": {"nightModeEnabled": on}},
+                    "night_mode/state",
+                    "ON" if on else "OFF",
+                )
             case ["night_brightness"]:
                 v = percent()
-                return {"airQualitySettings": {"nightModeBrightness": v}}, "night_brightness/state", str(v)
+                return (
+                    {"airQualitySettings": {"nightModeBrightness": v}},
+                    "night_brightness/state",
+                    str(v),
+                )
             case ["events", metric]:
                 if metric not in d.event_metrics(device):
                     raise ValueError("no such reading")
                 on = on_off()
-                return ({"airQualitySettings": {f"{metric}Settings": {"isEnabled": on}}},
-                        f"events/{metric}/state", "ON" if on else "OFF")
+                return (
+                    {"airQualitySettings": {f"{metric}Settings": {"isEnabled": on}}},
+                    f"events/{metric}/state",
+                    "ON" if on else "OFF",
+                )
             case ["vape_sensitivity"]:
                 if d.vape_sensitivity(device) is None:
                     raise ValueError("the sensor has no vape sensitivity")
                 v = percent()
-                return ({"airQualitySettings": {"vapeSensitivitySettings": {"sensitivity": v}}},
-                        "vape_sensitivity/state", str(v))
+                return (
+                    {"airQualitySettings": {"vapeSensitivitySettings": {"sensitivity": v}}},
+                    "vape_sensitivity/state",
+                    str(v),
+                )
             case ["thresh", metric, bound]:
                 if metric not in d.threshold_metrics(device) or bound not in d.BOUNDS:
                     raise ValueError("no such threshold")
@@ -495,8 +582,11 @@ class Bridge:
                 if not low <= number <= high:
                     raise ValueError(f"not within {low} to {high}")
                 v: int | float = int(number) if number.is_integer() else number
-                return ({"airQualitySettings": {f"{metric}Settings": {d.BOUNDS[bound]: v}}},
-                        f"thresh/{metric}/{bound}/state", payload(v))
+                return (
+                    {"airQualitySettings": {f"{metric}Settings": {d.BOUNDS[bound]: v}}},
+                    f"thresh/{metric}/{bound}/state",
+                    payload(v),
+                )
         raise ValueError("unknown control")
 
     # --- The bridge's own device ------------------------------------------------
@@ -534,22 +624,30 @@ class Bridge:
                 if not self.sensors:
                     LOGGER.warning("Protect has no UP-AirQuality sensor; checking again later")
                 async with contextlib.aclosing(
-                        self._protect.updates(str(bootstrap.get("lastUpdateId", "")))) as packets:
+                    self._protect.updates(str(bootstrap.get("lastUpdateId", "")))
+                ) as packets:
                     async for packet in packets:
                         await self.handle_packet(packet)
                 LOGGER.info("Protect closed the update stream")
             except Resync:
-                LOGGER.info("Sensors changed in Protect, reading them again in %.0f s", RESYNC_PAUSE)
+                LOGGER.info(
+                    "Sensors changed in Protect, reading them again in %.0f s", RESYNC_PAUSE
+                )
                 await asyncio.sleep(RESYNC_PAUSE)
                 resync = True
                 continue
             except CertificateMismatch as err:
                 # Never send the password to another certificate: stop, an
                 # admin decides
-                LOGGER.error("Certificate mismatch, configured fingerprint: %s found fingerprint: %s",
-                             err.pinned, err.presented)
-                LOGGER.error("If the console got a new certificate, set certificate_fingerprint to the "
-                             "found fingerprint; the app stops until then")
+                LOGGER.error(
+                    "Certificate mismatch, configured fingerprint: %s found fingerprint: %s",
+                    err.pinned,
+                    err.presented,
+                )
+                LOGGER.error(
+                    "If the console got a new certificate, set certificate_fingerprint to the "
+                    "found fingerprint; the app stops until then"
+                )
                 await self.offline()
                 raise
             except AuthError as err:
@@ -565,7 +663,7 @@ class Bridge:
                 await self._changed(d.PROTECT_CONNECTED, "OFF")
                 await self.offline()
             except aiomqtt.MqttError:
-                raise     # the broker is gone: __main__ connects again
+                raise  # the broker is gone: __main__ connects again
             except Exception:
                 # Data Protect sent in an unexpected shape, or any other error:
                 # start over instead of stopping the bridge

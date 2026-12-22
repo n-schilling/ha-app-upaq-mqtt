@@ -11,17 +11,17 @@ parsed.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Container
+from datetime import UTC, datetime
 import hashlib
 import json
 import logging
+from pathlib import Path
 import ssl
 import struct
-import zlib
-from collections.abc import AsyncIterator, Container
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+import zlib
 
 import aiohttp
 
@@ -46,8 +46,10 @@ class CertificateMismatch(AuthError):
     """The console presented another certificate than the pinned one."""
 
     def __init__(self, pinned: str, presented: str) -> None:
-        super().__init__(f"the console presented another certificate ({presented}) than the "
-                         f"pinned one ({pinned})")
+        super().__init__(
+            f"the console presented another certificate ({presented}) than the "
+            f"pinned one ({pinned})"
+        )
         self.pinned = pinned
         self.presented = presented
 
@@ -65,7 +67,7 @@ class PinStore:
     def load(self) -> str | None:
         try:
             value = json.loads(self._path.read_text()).get("fingerprint")
-        except (OSError, ValueError, AttributeError):
+        except OSError, ValueError, AttributeError:
             return None
         return value if isinstance(value, str) and value else None
 
@@ -74,12 +76,21 @@ class PinStore:
         costs that, the pin in memory stays in force."""
         tmp = self._path.with_suffix(".tmp")
         try:
-            tmp.write_text(json.dumps({"fingerprint": fingerprint,
-                                       "pinned_at": datetime.now(UTC).isoformat(timespec="seconds")}))
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "fingerprint": fingerprint,
+                        "pinned_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    }
+                )
+            )
             tmp.replace(self._path)
         except OSError as err:
-            LOGGER.warning("Could not save the pinned certificate to %s (%s); it is kept until the "
-                           "app stops", self._path, err)
+            LOGGER.warning(
+                "Could not save the pinned certificate to %s (%s); it is kept until the app stops",
+                self._path,
+                err,
+            )
 
 
 def _frame(data: bytes, offset: int) -> tuple[bytes, int, int]:
@@ -142,7 +153,7 @@ def ssl_check(check: str, fingerprint: str = "") -> ssl.SSLContext | aiohttp.Fin
 
 def format_digest(digest: bytes) -> str:
     text = digest.hex().upper()
-    return ":".join(text[i:i + 2] for i in range(0, len(text), 2))
+    return ":".join(text[i : i + 2] for i in range(0, len(text), 2))
 
 
 def format_fingerprint(der: bytes) -> str:
@@ -155,8 +166,10 @@ async def server_fingerprint(base_url: str) -> str | None:
     if url.scheme != "https" or not url.hostname:
         return None
     try:
-        pem = await asyncio.to_thread(ssl.get_server_certificate, (url.hostname, url.port or 443), timeout=10)
-    except (OSError, ssl.SSLError):
+        pem = await asyncio.to_thread(
+            ssl.get_server_certificate, (url.hostname, url.port or 443), timeout=10
+        )
+    except OSError, ssl.SSLError:
         return None
     return format_fingerprint(ssl.PEM_cert_to_DER_cert(pem))
 
@@ -164,9 +177,18 @@ async def server_fingerprint(base_url: str) -> str | None:
 class Protect:
     """A logged-in session with the Protect application of a UniFi console."""
 
-    def __init__(self, session: aiohttp.ClientSession, host: str, username: str,
-                 password: str, check: str = "accept_any", fingerprint: str = "",
-                 store: PinStore | None = None, *, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        host: str,
+        username: str,
+        password: str,
+        check: str = "accept_any",
+        fingerprint: str = "",
+        store: PinStore | None = None,
+        *,
+        base_url: str | None = None,
+    ) -> None:
         self._session = session
         # base_url only for the tests, which run a fake console
         self._base = base_url or f"https://{host}"
@@ -193,9 +215,12 @@ class Protect:
             self._store.save(fingerprint)
         self.pinned = fingerprint
         self._ssl = ssl_check(self.check, fingerprint)
-        LOGGER.warning("Pinned the console's certificate on first use: %s. Compare it with the "
-                       "fingerprint your browser shows for the console, or set "
-                       "certificate_fingerprint to it", fingerprint)
+        LOGGER.warning(
+            "Pinned the console's certificate on first use: %s. Compare it with the "
+            "fingerprint your browser shows for the console, or set "
+            "certificate_fingerprint to it",
+            fingerprint,
+        )
 
     def _certificate_error(self, err: Exception) -> AuthError | None:
         if isinstance(err, aiohttp.ServerFingerprintMismatch):
@@ -203,7 +228,8 @@ class Protect:
         if isinstance(err, aiohttp.ClientConnectorCertificateError):
             return CertificateUntrusted(
                 f"no trusted CA vouches for the console's certificate ({err.certificate_error}); "
-                "certificate_check public_ca needs one, e.g. from Let's Encrypt; choose pin otherwise")
+                "certificate_check public_ca needs one, e.g. from Let's Encrypt; choose pin otherwise"
+            )
         return None
 
     async def login(self) -> None:
@@ -215,9 +241,13 @@ class Protect:
         self._csrf = None
         try:
             # No redirects: the password goes to the console and nowhere else
-            async with self._session.post(f"{self._base}/api/auth/login", json=body,
-                                          ssl=self._ssl, timeout=TIMEOUT,
-                                          allow_redirects=False) as resp:
+            async with self._session.post(
+                f"{self._base}/api/auth/login",
+                json=body,
+                ssl=self._ssl,
+                timeout=TIMEOUT,
+                allow_redirects=False,
+            ) as resp:
                 if resp.status in (401, 403):
                     raise AuthError(f"login refused ({resp.status}): check user and password")
                 if resp.status >= 300:
@@ -225,27 +255,43 @@ class Protect:
                 self._csrf = resp.headers.get("X-CSRF-Token") or self._csrf
                 await resp.read()
         except TimeoutError as err:
-            raise ProtectError(f"console did not answer the login within {TIMEOUT.total:.0f} s") from err
+            raise ProtectError(
+                f"console did not answer the login within {TIMEOUT.total:.0f} s"
+            ) from err
         except aiohttp.ClientError as err:
-            raise self._certificate_error(err) or ProtectError(f"console not reachable: {err}") from err
+            raise self._certificate_error(err) or ProtectError(
+                f"console not reachable: {err}"
+            ) from err
         if not any(cookie.key == "TOKEN" for cookie in self._session.cookie_jar):
             raise AuthError("login answered without a session cookie")
         # A fingerprint set in the options becomes the stored pin, so clearing
         # the option later keeps trusting it rather than the one it replaced
-        if self.manual_fingerprint and self._store and self._store.load() != self.manual_fingerprint:
+        if (
+            self.manual_fingerprint
+            and self._store
+            and self._store.load() != self.manual_fingerprint
+        ):
             self._store.save(self.manual_fingerprint)
         if self.check == "accept_any" and not self._warned:
             self._warned = True
-            LOGGER.warning("The console's certificate is not checked (certificate_check accept_any); "
-                           "pin protects the password: choose it, or set certificate_fingerprint to %s",
-                           await server_fingerprint(self._base) or "its SHA-256 fingerprint")
+            LOGGER.warning(
+                "The console's certificate is not checked (certificate_check accept_any); "
+                "pin protects the password: choose it, or set certificate_fingerprint to %s",
+                await server_fingerprint(self._base) or "its SHA-256 fingerprint",
+            )
 
     async def _request(self, method: str, path: str, body: Any = None) -> Any:
         headers = {"X-CSRF-Token": self._csrf} if self._csrf and method != "GET" else None
         try:
-            async with self._session.request(method, f"{self._base}/proxy/protect/api{path}",
-                                             json=body, headers=headers, ssl=self._ssl,
-                                             timeout=TIMEOUT, allow_redirects=False) as resp:
+            async with self._session.request(
+                method,
+                f"{self._base}/proxy/protect/api{path}",
+                json=body,
+                headers=headers,
+                ssl=self._ssl,
+                timeout=TIMEOUT,
+                allow_redirects=False,
+            ) as resp:
                 self._csrf = resp.headers.get("X-Updated-CSRF-Token") or self._csrf
                 if resp.status == 401:
                     raise AuthError("session expired")
@@ -256,11 +302,15 @@ class Protect:
                 except ValueError as err:
                     # A console still starting answers 200 with an empty or
                     # HTML body: not reachable yet, like a 502
-                    raise ProtectError(f"{method} {path} answered no JSON (HTTP {resp.status})") from err
+                    raise ProtectError(
+                        f"{method} {path} answered no JSON (HTTP {resp.status})"
+                    ) from err
         except TimeoutError as err:
             raise ProtectError(f"{method} {path}: no answer within {TIMEOUT.total:.0f} s") from err
         except aiohttp.ClientError as err:
-            raise self._certificate_error(err) or ProtectError(f"{method} {path} failed: {err}") from err
+            raise self._certificate_error(err) or ProtectError(
+                f"{method} {path} failed: {err}"
+            ) from err
 
     async def bootstrap(self) -> dict:
         data = await self._request("GET", "/bootstrap")
@@ -280,9 +330,13 @@ class Protect:
         """Yields the binary update packets until the connection closes."""
         url = f"{self._base.replace('http', 'ws', 1)}/proxy/protect/ws/updates"
         try:
-            async with self._session.ws_connect(url, params={"lastUpdateId": last_update_id},
-                                                ssl=self._ssl, heartbeat=30,
-                                                max_msg_size=4 * 1024 * 1024) as ws:
+            async with self._session.ws_connect(
+                url,
+                params={"lastUpdateId": last_update_id},
+                ssl=self._ssl,
+                heartbeat=30,
+                max_msg_size=4 * 1024 * 1024,
+            ) as ws:
                 LOGGER.info("Following Protect updates")
                 async for msg in ws:
                     if msg.type == aiohttp.WSMsgType.BINARY:
@@ -292,4 +346,6 @@ class Protect:
         except TimeoutError as err:
             raise ProtectError("update stream: no answer in time") from err
         except aiohttp.ClientError as err:
-            raise self._certificate_error(err) or ProtectError(f"update stream failed: {err}") from err
+            raise self._certificate_error(err) or ProtectError(
+                f"update stream failed: {err}"
+            ) from err

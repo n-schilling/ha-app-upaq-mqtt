@@ -8,8 +8,8 @@ tests/make-certs.sh, as scripts/check.sh and CI start it:
 
 import json
 import os
-import uuid
 from pathlib import Path
+import uuid
 
 import aiomqtt
 import pytest
@@ -23,17 +23,32 @@ pytestmark = pytest.mark.skipif(not PORT, reason="needs a TLS broker in MQTT_TES
 
 def options(tmp_path, host="localhost", **extra):
     path = tmp_path / "options.json"
-    path.write_text(json.dumps({"protect_host": "10.0.0.1", "protect_username": "bridge",
-                                "protect_password": "pw", "mqtt_host": host,
-                                "mqtt_port": PORT, "mqtt_tls": True, **extra}))
+    path.write_text(
+        json.dumps(
+            {
+                "protect_host": "10.0.0.1",
+                "protect_username": "bridge",
+                "protect_password": "pw",
+                "mqtt_host": host,
+                "mqtt_port": PORT,
+                "mqtt_tls": True,
+                **extra,
+            }
+        )
+    )
     return load(path, ssl_dir=CERTS)
 
 
 async def round_trip(cfg):
     """Publishes and reads back one message the way the bridge connects."""
     topic = f"upaq-test/{uuid.uuid4().hex}"
-    async with aiomqtt.Client(cfg.mqtt_host, cfg.mqtt_port, tls_context=tls_context(cfg),
-                              identifier=f"tls-{uuid.uuid4().hex[:8]}", timeout=5) as client:
+    async with aiomqtt.Client(
+        cfg.mqtt_host,
+        cfg.mqtt_port,
+        tls_context=tls_context(cfg),
+        identifier=f"tls-{uuid.uuid4().hex[:8]}",
+        timeout=5,
+    ) as client:
         await client.subscribe(topic, qos=1)
         await client.publish(topic, "hello", qos=1)
         async for message in client.messages:

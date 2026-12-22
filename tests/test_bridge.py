@@ -3,9 +3,9 @@
 import asyncio
 import json
 
+from conftest import KEY, FakeProtect, Recorder, packet, sensor
 import pytest
 
-from conftest import KEY, FakeProtect, Recorder, packet, sensor
 from upaq_bridge import discovery as d
 from upaq_bridge.bridge import Bridge, Resync
 from upaq_bridge.protect import AuthError, CertificateMismatch, ProtectError
@@ -33,11 +33,24 @@ def make(ctx, tmp_path):
             asked.extend(filters)
             return dict(held or {})
 
-        bridge = Bridge(mqtt, protect, ctx, controls=controls, min_interval=min_interval,
-                        store=tmp_path / "sensors.json", retained=retained, migrate_wait=0)
+        bridge = Bridge(
+            mqtt,
+            protect,
+            ctx,
+            controls=controls,
+            min_interval=min_interval,
+            store=tmp_path / "sensors.json",
+            retained=retained,
+            migrate_wait=0,
+        )
         bridge.asked = asked
-        return bridge, mqtt, protect, {"sensors": devices if devices is not None else [sensor()],
-                                       "lastUpdateId": "u1"}
+        return (
+            bridge,
+            mqtt,
+            protect,
+            {"sensors": devices if devices is not None else [sensor()], "lastUpdateId": "u1"},
+        )
+
     return build
 
 
@@ -62,7 +75,9 @@ async def test_only_changed_readings_are_sent(make):
     bridge, mqtt, _, boot = make(min_interval=0)
     await bridge.setup(boot)
     mqtt.clear()
-    await bridge.handle_packet(update({"airQuality": {"co2": {"value": 655}, "aqi": {"value": 20}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"co2": {"value": 655}, "aqi": {"value": 20}}})
+    )
     assert mqtt.topics() == [f"{BASE}/aqi"]
 
 
@@ -85,7 +100,9 @@ async def test_a_reading_dropped_while_flushing_does_not_stop_the_loop(make):
     bridge, mqtt, _, boot = make(min_interval=1)
     await bridge.setup(boot)
     flusher = asyncio.create_task(bridge.flush_loop())
-    await bridge.handle_packet(update({"airQuality": {"co2": {"value": 660}, "pm2p5": {"value": 5.0}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"co2": {"value": 660}, "pm2p5": {"value": 5.0}}})
+    )
     mqtt.clear()
 
     # The flush of the first held reading waits on the broker ...
@@ -96,6 +113,7 @@ async def test_a_reading_dropped_while_flushing_does_not_stop_the_loop(make):
         if not sending.is_set():
             sending.set()
             await release.wait()
+
     bridge._publish = slow
     await asyncio.wait_for(sending.wait(), 2)
 
@@ -163,7 +181,7 @@ async def test_other_devices_are_ignored(make):
 
 
 async def test_gone_sensor_is_removed(make):
-    bridge, mqtt, _, boot = make()
+    bridge, _, _, boot = make()
     await bridge.setup(boot)
     bridge2, mqtt2, _, boot2 = make(devices=[])
     await bridge2.setup(boot2)
@@ -182,9 +200,14 @@ async def test_equal_names_get_the_mac(make):
 
 async def test_single_entity_topics_are_handed_over(make):
     legacy = f"homeassistant/sensor/protect_air_quality_{KEY}/co2/config"
-    bridge, mqtt, _, boot = make(held={legacy: '{"unique_id": "x"}', "homeassistant/sensor/other/co2/config": "{}"})
+    bridge, mqtt, _, boot = make(
+        held={legacy: '{"unique_id": "x"}', "homeassistant/sensor/other/co2/config": "{}"}
+    )
     await bridge.setup(boot)
-    assert DEVICE in bridge.asked and f"homeassistant/+/protect_air_quality_{KEY}/+/config" in bridge.asked
+    assert (
+        DEVICE in bridge.asked
+        and f"homeassistant/+/protect_air_quality_{KEY}/+/config" in bridge.asked
+    )
     sent = [(t, v) for t, v, _ in mqtt.messages if t in (legacy, DEVICE)]
     assert [t for t, _ in sent] == [legacy, DEVICE, legacy]
     assert json.loads(sent[0][1]) == {"migrate_discovery": True}
@@ -231,6 +254,7 @@ async def test_offline_before_the_bootstrap_uses_the_sensors_of_last_time(make):
 
 # --- Controls ------------------------------------------------------------------
 
+
 async def test_controls_publish_settings(make):
     bridge, mqtt, _, boot = make(controls=True)
     await bridge.setup(boot)
@@ -240,13 +264,21 @@ async def test_controls_publish_settings(make):
     assert mqtt.last(f"{BASE}/thresh/co2/high/state") == "1400"
 
 
-@pytest.mark.parametrize(("topic", "value", "changes", "state"), [
-    ("led_brightness", "55", {"airQualitySettings": {"ringLedBrightness": 55}}, "55"),
-    ("led_metric", "CO2", {"airQualitySettings": {"ringLedMetric": 0}}, "CO2"),
-    ("status_light", "off", {"ledSettings": {"isEnabled": False}}, "OFF"),
-    ("night_mode", "ON", {"airQualitySettings": {"nightModeEnabled": True}}, "ON"),
-    ("thresh/co2/high", "1500", {"airQualitySettings": {"co2Settings": {"highThreshold": 1500}}}, "1500"),
-])
+@pytest.mark.parametrize(
+    ("topic", "value", "changes", "state"),
+    [
+        ("led_brightness", "55", {"airQualitySettings": {"ringLedBrightness": 55}}, "55"),
+        ("led_metric", "CO2", {"airQualitySettings": {"ringLedMetric": 0}}, "CO2"),
+        ("status_light", "off", {"ledSettings": {"isEnabled": False}}, "OFF"),
+        ("night_mode", "ON", {"airQualitySettings": {"nightModeEnabled": True}}, "ON"),
+        (
+            "thresh/co2/high",
+            "1500",
+            {"airQualitySettings": {"co2Settings": {"highThreshold": 1500}}},
+            "1500",
+        ),
+    ],
+)
 async def test_commands_patch_protect(make, topic, value, changes, state):
     bridge, mqtt, protect, boot = make(controls=True)
     await bridge.setup(boot)
@@ -255,11 +287,18 @@ async def test_commands_patch_protect(make, topic, value, changes, state):
     assert mqtt.last(f"{BASE}/{topic}/state") == state
 
 
-@pytest.mark.parametrize(("topic", "value"), [
-    ("led_brightness", "150"), ("led_metric", "PM2.5"), ("status_light", "maybe"),
-    ("thresh/co2/high", "99999"), ("thresh/nope/high", "1"), ("unknown", "1"),
-    ("thresh/temperature/high", "25"),  # the fixture's sensor offers no temperature threshold
-])
+@pytest.mark.parametrize(
+    ("topic", "value"),
+    [
+        ("led_brightness", "150"),
+        ("led_metric", "PM2.5"),
+        ("status_light", "maybe"),
+        ("thresh/co2/high", "99999"),
+        ("thresh/nope/high", "1"),
+        ("unknown", "1"),
+        ("thresh/temperature/high", "25"),  # the fixture's sensor offers no temperature threshold
+    ],
+)
 async def test_invalid_commands_are_ignored(make, topic, value):
     bridge, _, protect, boot = make(controls=True)
     await bridge.setup(boot)
@@ -284,6 +323,7 @@ async def test_failed_patch_keeps_the_state(make):
 
 # --- Vape detection and safe zones ---------------------------------------------
 
+
 def vape_sensor(status="safe", **extra):
     device = sensor(**extra)
     device["airQuality"] = {**device["airQuality"], "vape": {"value": 0, "status": status}}
@@ -294,7 +334,9 @@ async def test_vape_detected_follows_the_protect_status(make):
     bridge, mqtt, _, boot = make(devices=[vape_sensor()])
     await bridge.setup(boot)
     assert mqtt.last(f"{BASE}/vape_detected") == "OFF"
-    await bridge.handle_packet(update({"airQuality": {"vape": {"value": 80, "status": "detected"}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"vape": {"value": 80, "status": "detected"}}})
+    )
     assert mqtt.last(f"{BASE}/vape_detected") == "ON"
 
 
@@ -308,7 +350,7 @@ async def test_outside_safe_zone_at_once_without_throttle(make):
     assert mqtt.last(f"{BASE}/co2/outside_safe_zone") == "OFF"
     await bridge.handle_packet(update({"airQuality": {"co2": {"value": 1500}}}))
     assert mqtt.last(f"{BASE}/co2/outside_safe_zone") == "ON"
-    assert mqtt.last(f"{BASE}/co2") == "655"   # the reading itself waits for min_interval
+    assert mqtt.last(f"{BASE}/co2") == "655"  # the reading itself waits for min_interval
 
 
 async def test_safe_zone_removed_in_protect_removes_its_sensor(make):
@@ -316,7 +358,11 @@ async def test_safe_zone_removed_in_protect_removes_its_sensor(make):
     await bridge.setup(boot)
     assert "co2_outside_safe_zone" in components(mqtt)
     mqtt.clear()
-    await bridge.handle_packet(update({"airQualitySettings": {"co2Settings": {"lowThreshold": None, "highThreshold": None}}}))
+    await bridge.handle_packet(
+        update(
+            {"airQualitySettings": {"co2Settings": {"lowThreshold": None, "highThreshold": None}}}
+        )
+    )
     sent = [json.loads(v) for t, v, _ in mqtt.messages if t == DEVICE]
     assert sent[0]["components"]["co2_outside_safe_zone"] == {"platform": "binary_sensor"}
     assert "co2_outside_safe_zone" not in sent[-1]["components"]
@@ -325,7 +371,11 @@ async def test_safe_zone_removed_in_protect_removes_its_sensor(make):
 async def test_new_safe_zone_adds_its_sensor(make):
     bridge, mqtt, _, boot = make()
     await bridge.setup(boot)
-    await bridge.handle_packet(update({"airQualitySettings": {"pm2p5Settings": {"lowThreshold": None, "highThreshold": 10}}}))
+    await bridge.handle_packet(
+        update(
+            {"airQualitySettings": {"pm2p5Settings": {"lowThreshold": None, "highThreshold": 10}}}
+        )
+    )
     assert "pm2p5_outside_safe_zone" in components(mqtt)
     assert mqtt.last(f"{BASE}/pm2p5/outside_safe_zone") == "OFF"
 
@@ -349,11 +399,14 @@ async def test_event_switch_and_vape_sensitivity_commands(make):
 
 # --- Readings switched off in Protect -------------------------------------------
 
+
 async def test_switched_off_reading_turns_unknown_at_once(make):
     bridge, mqtt, _, boot = make(min_interval=3600)
     await bridge.setup(boot)
     # What Protect sends after unticking CO2 under Events to Capture
-    await bridge.handle_packet(update({"airQuality": {"co2": {"value": None, "status": "unknown"}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"co2": {"value": None, "status": "unknown"}}})
+    )
     assert mqtt.last(f"{BASE}/co2") == "None"
     assert json.loads(mqtt.last(f"{BASE}/co2/attributes")) == {"status": "unknown"}
     assert mqtt.last(f"{BASE}/co2/outside_safe_zone") == "None"
@@ -362,7 +415,9 @@ async def test_switched_off_reading_turns_unknown_at_once(make):
 async def test_switched_on_again_the_value_returns(make):
     bridge, mqtt, _, boot = make(min_interval=0)
     await bridge.setup(boot)
-    await bridge.handle_packet(update({"airQuality": {"co2": {"value": None, "status": "unknown"}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"co2": {"value": None, "status": "unknown"}}})
+    )
     await bridge.handle_packet(update({"airQuality": {"co2": {"value": 900, "status": "neutral"}}}))
     assert mqtt.last(f"{BASE}/co2") == "900"
     assert mqtt.last(f"{BASE}/co2/outside_safe_zone") == "OFF"
@@ -371,7 +426,9 @@ async def test_switched_on_again_the_value_returns(make):
 async def test_switched_off_vape_is_unknown_not_detected(make):
     bridge, mqtt, _, boot = make(devices=[vape_sensor()])
     await bridge.setup(boot)
-    await bridge.handle_packet(update({"airQuality": {"vape": {"value": None, "status": "unknown"}}}))
+    await bridge.handle_packet(
+        update({"airQuality": {"vape": {"value": None, "status": "unknown"}}})
+    )
     assert mqtt.last(f"{BASE}/vape_detected") == "None"
 
 
@@ -409,8 +466,16 @@ def session_bridge(ctx, tmp_path, protect):
     async def retained(_filters):
         return {}
 
-    return Bridge(mqtt, protect, ctx, controls=False, min_interval=0, store=tmp_path / "sensors.json",
-                  retained=retained, migrate_wait=0), mqtt
+    return Bridge(
+        mqtt,
+        protect,
+        ctx,
+        controls=False,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        retained=retained,
+        migrate_wait=0,
+    ), mqtt
 
 
 async def test_the_bridge_device_has_the_protect_connection(ctx, tmp_path):
@@ -444,7 +509,7 @@ async def test_a_certificate_mismatch_logs_both_fingerprints_and_stops(ctx, tmp_
         async with asyncio.timeout(2):
             await bridge.follow_protect()
     assert f"configured fingerprint: {PINNED} found fingerprint: {FOUND}" in caplog.text
-    assert mqtt.last(CONNECTED) is None       # Protect answered; it is not out of reach
+    assert mqtt.last(CONNECTED) is None  # Protect answered; it is not out of reach
     assert not protect.connected.is_set()
 
 
@@ -466,7 +531,9 @@ async def follow_until_retry(bridge, mqtt, monkeypatch):
 
 
 async def test_an_unreachable_protect_turns_the_connection_off(ctx, tmp_path, monkeypatch):
-    bridge, mqtt = session_bridge(ctx, tmp_path, SessionProtect(ProtectError("console not reachable")))
+    bridge, mqtt = session_bridge(
+        ctx, tmp_path, SessionProtect(ProtectError("console not reachable"))
+    )
     await follow_until_retry(bridge, mqtt, monkeypatch)
     assert mqtt.last(CONNECTED) == "OFF"
 
@@ -501,11 +568,15 @@ def recorded_pauses(monkeypatch):
     return pauses
 
 
-async def test_a_restarting_console_is_followed_again_within_a_minute(ctx, tmp_path, monkeypatch, caplog):
+async def test_a_restarting_console_is_followed_again_within_a_minute(
+    ctx, tmp_path, monkeypatch, caplog
+):
     pauses = recorded_pauses(monkeypatch)
-    protect = RestartingProtect([ProtectError("GET /bootstrap failed with HTTP 502")] * 2
-                                + [ProtectError("console not reachable")] * 5
-                                + [ProtectError("GET /bootstrap answered no JSON (HTTP 200)")])
+    protect = RestartingProtect(
+        [ProtectError("GET /bootstrap failed with HTTP 502")] * 2
+        + [ProtectError("console not reachable")] * 5
+        + [ProtectError("GET /bootstrap answered no JSON (HTTP 200)")]
+    )
     bridge, mqtt = session_bridge(ctx, tmp_path, protect)
     task = asyncio.create_task(bridge.follow_protect())
     try:
@@ -632,8 +703,16 @@ async def test_single_entity_topics_under_a_prefix_with_a_slash(ctx, tmp_path):
     async def retained(_filters):
         return {legacy: '{"unique_id": "x"}'}
 
-    bridge = Bridge(mqtt, FakeProtect(), prefixed, controls=False, min_interval=0,
-                    store=tmp_path / "sensors.json", retained=retained, migrate_wait=0)
+    bridge = Bridge(
+        mqtt,
+        FakeProtect(),
+        prefixed,
+        controls=False,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        retained=retained,
+        migrate_wait=0,
+    )
     await bridge.setup({"sensors": [sensor()], "lastUpdateId": "u1"})
     assert [v for t, v, _ in mqtt.messages if t == legacy] == ['{"migrate_discovery": true}', ""]
 
@@ -643,11 +722,14 @@ async def test_removed_entities_leave_no_retained_state(make):
     await bridge.setup(boot)
     assert mqtt.last(f"{BASE}/thresh/co2/low/state") == "800"
     # The safe zone is removed in Protect
-    await bridge.handle_packet(update({"airQualitySettings": {"co2Settings": {
-        "lowThreshold": None, "highThreshold": None}}}))
+    await bridge.handle_packet(
+        update(
+            {"airQualitySettings": {"co2Settings": {"lowThreshold": None, "highThreshold": None}}}
+        )
+    )
     assert mqtt.last(f"{BASE}/co2/outside_safe_zone") == ""
     assert mqtt.last(f"{BASE}/co2/safe_zone") == ""
-    assert mqtt.last(f"{BASE}/co2") == "655"            # the reading stays
+    assert mqtt.last(f"{BASE}/co2") == "655"  # the reading stays
     assert f"{BASE}/co2/outside_safe_zone" not in bridge._sent
 
 
@@ -663,8 +745,16 @@ async def test_switching_controls_off_clears_their_states(make):
 
 async def test_commands_wait_in_a_queue_and_the_newest_wins(ctx, tmp_path):
     protect = FakeProtect()
-    bridge = Bridge(Recorder(), protect, ctx, controls=True, min_interval=0,
-                    store=tmp_path / "sensors.json", migrate_wait=0, command_gap=0)
+    bridge = Bridge(
+        Recorder(),
+        protect,
+        ctx,
+        controls=True,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        migrate_wait=0,
+        command_gap=0,
+    )
     await bridge.setup({"sensors": [sensor()], "lastUpdateId": "u1"})
     bridge.queue_command(f"{BASE}/led_brightness/set", "10")
     bridge.queue_command(f"{BASE}/night_mode/set", "ON")
@@ -678,14 +768,22 @@ async def test_commands_wait_in_a_queue_and_the_newest_wins(ctx, tmp_path):
             await asyncio.sleep(0.01)
         assert [c for _, c in protect.patches] == [
             {"airQualitySettings": {"ringLedBrightness": 20}},
-            {"airQualitySettings": {"nightModeEnabled": True}}]
+            {"airQualitySettings": {"nightModeEnabled": True}},
+        ]
     finally:
         worker.cancel()
 
 
 async def test_the_command_queue_is_bounded(ctx, tmp_path, caplog):
-    bridge = Bridge(Recorder(), FakeProtect(), ctx, controls=True, min_interval=0,
-                    store=tmp_path / "sensors.json", migrate_wait=0)
+    bridge = Bridge(
+        Recorder(),
+        FakeProtect(),
+        ctx,
+        controls=True,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        migrate_wait=0,
+    )
     await bridge.setup({"sensors": [sensor()], "lastUpdateId": "u1"})
     for n in range(100):
         bridge.queue_command(f"{BASE}/thresh/x{n}/low/set", "1")
@@ -696,8 +794,16 @@ async def test_the_command_queue_is_bounded(ctx, tmp_path, caplog):
 async def test_a_command_that_fails_does_not_stop_the_queue(ctx, tmp_path):
     protect = FakeProtect()
     protect.fail = ProtectError("PATCH timed out")
-    bridge = Bridge(Recorder(), protect, ctx, controls=True, min_interval=0,
-                    store=tmp_path / "sensors.json", migrate_wait=0, command_gap=0)
+    bridge = Bridge(
+        Recorder(),
+        protect,
+        ctx,
+        controls=True,
+        min_interval=0,
+        store=tmp_path / "sensors.json",
+        migrate_wait=0,
+        command_gap=0,
+    )
     await bridge.setup({"sensors": [sensor()], "lastUpdateId": "u1"})
     worker = asyncio.create_task(bridge.command_loop())
     try:

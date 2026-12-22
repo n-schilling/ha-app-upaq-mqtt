@@ -62,7 +62,9 @@ async def updates(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
     await asyncio.sleep(1)
     action = {"action": "update", "modelKey": "sensor", "id": SENSOR["id"]}
-    await ws.send_bytes(frame(action) + frame({"airQuality": {"co2": {"value": 701, "status": "good"}}}))
+    await ws.send_bytes(
+        frame(action) + frame({"airQuality": {"co2": {"value": 701, "status": "good"}}})
+    )
     async for _ in ws:
         pass
     return ws
@@ -72,12 +74,14 @@ def main() -> None:
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(sys.argv[1], sys.argv[2])
     app = web.Application()
-    app.add_routes([
-        web.post("/api/auth/login", login),
-        web.get("/proxy/protect/api/bootstrap", bootstrap),
-        web.patch("/proxy/protect/api/sensors/{id}", patch),
-        web.get("/proxy/protect/ws/updates", updates),
-    ])
+    app.add_routes(
+        [
+            web.post("/api/auth/login", login),
+            web.get("/proxy/protect/api/bootstrap", bootstrap),
+            web.patch("/proxy/protect/api/sensors/{id}", patch),
+            web.get("/proxy/protect/ws/updates", updates),
+        ]
+    )
     web.run_app(app, host="127.0.0.1", port=8443, ssl_context=context, print=None)
 
 

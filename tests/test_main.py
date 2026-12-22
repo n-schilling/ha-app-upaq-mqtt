@@ -10,23 +10,33 @@ import sys
 from types import SimpleNamespace
 
 import aiomqtt
+from conftest import KEY, sensor
 import pytest
 
-from conftest import KEY, sensor
-from upaq_bridge import __main__ as main_mod
-from upaq_bridge import config as cfg_module
-from upaq_bridge import discovery as d
+from upaq_bridge import __main__ as main_mod, config as cfg_module, discovery as d
 from upaq_bridge.protect import CertificateMismatch
 
 real_sleep = asyncio.sleep
 
 
 def config(**extra):
-    values = dict(protect_host="192.0.2.10", protect_username="u", protect_password="p",
-                  certificate_check="pin", certificate_fingerprint="", mqtt_host="broker",
-                  mqtt_port=1883, mqtt_username="addons", mqtt_password="secret", mqtt_tls=False,
-                  mqtt_ca=None, discovery_prefix="homeassistant", enable_controls=False,
-                  min_interval=0, log_level="INFO")
+    values = dict(
+        protect_host="192.0.2.10",
+        protect_username="u",
+        protect_password="p",
+        certificate_check="pin",
+        certificate_fingerprint="",
+        mqtt_host="broker",
+        mqtt_port=1883,
+        mqtt_username="addons",
+        mqtt_password="secret",
+        mqtt_tls=False,
+        mqtt_ca=None,
+        discovery_prefix="homeassistant",
+        enable_controls=False,
+        min_interval=0,
+        log_level="INFO",
+    )
     values.update(extra)
     return cfg_module.Config(**values)
 
@@ -39,7 +49,7 @@ class FakeBroker:
     def __init__(self, script):
         self.script = list(script)
         self.attempts = []
-        self.sessions = []      # per connection: [(topic, payload, retain)]
+        self.sessions = []  # per connection: [(topic, payload, retain)]
 
     def client(self, host, port, **kwargs):
         return FakeClient(self, host, port, kwargs)
@@ -129,6 +139,7 @@ class FakeProtect:
 @pytest.fixture
 def broker(monkeypatch, tmp_path):
     """The fakes in place of aiomqtt and Protect; waits in __main__ take no time."""
+
     def setup(script):
         fake = FakeBroker(script)
         monkeypatch.setattr(main_mod.aiomqtt, "Client", fake.client)
@@ -143,8 +154,9 @@ def broker(monkeypatch, tmp_path):
         await real_sleep(0)
         return result
 
-    fast = SimpleNamespace(**{name: getattr(asyncio, name) for name in dir(asyncio)
-                              if not name.startswith("_")})
+    fast = SimpleNamespace(
+        **{name: getattr(asyncio, name) for name in dir(asyncio) if not name.startswith("_")}
+    )
     fast.sleep = no_wait
     monkeypatch.setattr(main_mod, "asyncio", fast)
     monkeypatch.setenv("HOSTNAME", "0123abcd-upaq-mqtt")
@@ -191,8 +203,10 @@ async def test_connects_again_with_backoff_and_announces_after_each_connection(b
         topics = [t for t, _, _ in session]
         assert d.bridge_topic("homeassistant") in topics
         assert device in topics
-    assert '"configuration_url": "homeassistant://config/app/0123abcd_upaq_mqtt/info"' in \
-        dict((t, v) for t, v, _ in fake.sessions[0])[d.bridge_topic("homeassistant")]
+    assert (
+        '"configuration_url": "homeassistant://config/app/0123abcd_upaq_mqtt/info"'
+        in dict((t, v) for t, v, _ in fake.sessions[0])[d.bridge_topic("homeassistant")]
+    )
     # The lost connection cannot say goodbye: the broker's last will does
     assert (d.BRIDGE_AVAILABILITY, "offline", True) not in fake.sessions[0]
     # A regular stop says "offline" itself
@@ -217,8 +231,11 @@ async def test_commands_reach_protect_through_the_main_loop(broker):
     task = asyncio.create_task(main_mod.run(config(enable_controls=True)))
     try:
         await fake.wait_for(0, d.device_topic("homeassistant", KEY))
-        fake.current.incoming.put_nowait(SimpleNamespace(
-            topic=f"up_airquality/{KEY}/led_brightness/set", payload=b"55", retain=False))
+        fake.current.incoming.put_nowait(
+            SimpleNamespace(
+                topic=f"up_airquality/{KEY}/led_brightness/set", payload=b"55", retain=False
+            )
+        )
         protect = FakeProtect.instances[0]
         for _ in range(200):
             if protect.patches:
@@ -237,17 +254,23 @@ async def test_without_supervisor_no_link_to_the_app(broker, monkeypatch):
         await fake.wait_for(0, d.bridge_topic("homeassistant"))
     finally:
         await stop(task)
-    assert "configuration_url" not in dict((t, v) for t, v, _ in fake.sessions[0])[
-        d.bridge_topic("homeassistant")]
+    assert (
+        "configuration_url"
+        not in dict((t, v) for t, v, _ in fake.sessions[0])[d.bridge_topic("homeassistant")]
+    )
 
 
 # --- The process -----------------------------------------------------------------
 
+
 def test_missing_options_stop_the_process_with_a_message(monkeypatch, tmp_path, caplog):
     # As the image starts it, without /data/options.json
     monkeypatch.setattr(cfg_module, "OPTIONS", tmp_path / "options.json")
-    monkeypatch.setattr(cfg_module.load, "__defaults__",
-                        (tmp_path / "options.json",) + cfg_module.load.__defaults__[1:])
+    monkeypatch.setattr(
+        cfg_module.load,
+        "__defaults__",
+        (tmp_path / "options.json", *cfg_module.load.__defaults__[1:]),
+    )
     monkeypatch.delitem(sys.modules, "upaq_bridge.__main__")
     with pytest.raises(SystemExit) as stopped:
         runpy.run_module("upaq_bridge", run_name="__main__")
@@ -282,4 +305,3 @@ def test_certificate_mismatch_stops_the_process(monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         main_mod.main()
     assert stopped.value.code == 1
-

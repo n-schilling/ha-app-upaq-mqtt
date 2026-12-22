@@ -9,9 +9,17 @@ import pytest
 from upaq_bridge import config
 from upaq_bridge.config import ConfigError, load, normalize_host, supervisor_mqtt, tls_context
 
-BASE = {"protect_host": "10.0.0.1", "protect_username": "bridge", "protect_password": "pw",
-        "certificate_check": "pin", "certificate_fingerprint": "", "discovery_prefix": "homeassistant",
-        "enable_controls": False, "min_interval": 60, "log_level": "info"}
+BASE = {
+    "protect_host": "10.0.0.1",
+    "protect_username": "bridge",
+    "protect_password": "pw",
+    "certificate_check": "pin",
+    "certificate_fingerprint": "",
+    "discovery_prefix": "homeassistant",
+    "enable_controls": False,
+    "min_interval": 60,
+    "log_level": "info",
+}
 
 # A throwaway self-signed CA, only ever loaded, never trusted for anything
 CA_PEM = """\
@@ -57,20 +65,25 @@ def test_fingerprint_is_checked(tmp_path):
     with pytest.raises(ConfigError, match="fingerprint"):
         load(write(tmp_path, certificate_fingerprint="AB:CD"), service)
     good = ":".join(["AB"] * 32)
-    assert load(write(tmp_path, certificate_fingerprint=good), service).certificate_fingerprint == good
+    assert (
+        load(write(tmp_path, certificate_fingerprint=good), service).certificate_fingerprint == good
+    )
 
 
-@pytest.mark.parametrize(("raw", "host"), [
-    ("192.168.1.1", "192.168.1.1"),
-    (" unifi.local ", "unifi.local"),
-    ("https://192.168.1.1/", "192.168.1.1"),
-    ("https://192.168.1.1/protect/dashboard", "192.168.1.1"),
-    ("http://unifi.local", "unifi.local"),
-    ("192.168.1.1:8443", "192.168.1.1:8443"),
-    ("https://192.168.1.1:443", "192.168.1.1"),
-    ("fd00::1", "[fd00::1]"),
-    ("https://[fd00::1]:8443/", "[fd00::1]:8443"),
-])
+@pytest.mark.parametrize(
+    ("raw", "host"),
+    [
+        ("192.168.1.1", "192.168.1.1"),
+        (" unifi.local ", "unifi.local"),
+        ("https://192.168.1.1/", "192.168.1.1"),
+        ("https://192.168.1.1/protect/dashboard", "192.168.1.1"),
+        ("http://unifi.local", "unifi.local"),
+        ("192.168.1.1:8443", "192.168.1.1:8443"),
+        ("https://192.168.1.1:443", "192.168.1.1"),
+        ("fd00::1", "[fd00::1]"),
+        ("https://[fd00::1]:8443/", "[fd00::1]:8443"),
+    ],
+)
 def test_host_is_taken_as_people_type_it(raw, host):
     assert normalize_host(raw) == host
 
@@ -97,15 +110,24 @@ def test_verify_ssl_of_older_versions_means_public_ca(tmp_path):
 
 def test_a_fingerprint_always_pins(tmp_path):
     good = ":".join(["ab"] * 32)
-    cfg = load(write(tmp_path, certificate_check="accept_any", certificate_fingerprint=good), service)
+    cfg = load(
+        write(tmp_path, certificate_check="accept_any", certificate_fingerprint=good), service
+    )
     assert (cfg.certificate_check, cfg.certificate_fingerprint) == ("pin", good.upper())
 
 
 def test_public_ca_needs_a_name_not_an_ip_address(tmp_path):
     with pytest.raises(ConfigError, match="not an IP address"):
         load(write(tmp_path, certificate_check="public_ca"), service)
-    assert load(write(tmp_path, certificate_check="public_ca", protect_host="https://unifi.example.com/"),
-                service).protect_host == "unifi.example.com"
+    assert (
+        load(
+            write(
+                tmp_path, certificate_check="public_ca", protect_host="https://unifi.example.com/"
+            ),
+            service,
+        ).protect_host
+        == "unifi.example.com"
+    )
 
 
 def test_unknown_check_is_named(tmp_path):
@@ -138,8 +160,9 @@ def test_ca_from_the_ssl_folder(tmp_path):
     ssl_dir = tmp_path / "ssl"
     ssl_dir.mkdir()
     (ssl_dir / "ca.pem").write_text(CA_PEM)
-    cfg = load(write(tmp_path, mqtt_host="broker.lan", mqtt_tls=True, mqtt_ca=" ca.pem "),
-               service, ssl_dir)
+    cfg = load(
+        write(tmp_path, mqtt_host="broker.lan", mqtt_tls=True, mqtt_ca=" ca.pem "), service, ssl_dir
+    )
     assert cfg.mqtt_ca == (ssl_dir / "ca.pem").resolve()
     assert len(tls_context(cfg).get_ca_certs()) == 1
     # Also for the Supervisor's broker when it reports TLS
@@ -147,12 +170,15 @@ def test_ca_from_the_ssl_folder(tmp_path):
     assert cfg.mqtt_ca is not None
 
 
-@pytest.mark.parametrize("name, match", [
-    ("missing.pem", "not found"),
-    ("../secret.pem", "must be a file in"),
-    ("/etc/passwd", "must be a file in"),
-    ("broken.pem", "no readable PEM"),
-])
+@pytest.mark.parametrize(
+    "name, match",
+    [
+        ("missing.pem", "not found"),
+        ("../secret.pem", "must be a file in"),
+        ("/etc/passwd", "must be a file in"),
+        ("broken.pem", "no readable PEM"),
+    ],
+)
 def test_bad_ca_is_named(tmp_path, name, match):
     ssl_dir = tmp_path / "ssl"
     ssl_dir.mkdir()
@@ -173,6 +199,7 @@ def test_blank_host_is_named(tmp_path):
 
 
 # --- The broker of the Supervisor ---------------------------------------------------
+
 
 class Answer:
     def __init__(self, body):
@@ -204,11 +231,14 @@ def test_without_supervisor_a_broker_must_be_set(monkeypatch):
         supervisor_mqtt()
 
 
-@pytest.mark.parametrize("answer", [
-    OSError("HTTP Error 400: Bad Request"),   # no broker app installed
-    b"<html>",
-    b'{"result": "error"}',
-])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        OSError("HTTP Error 400: Bad Request"),  # no broker app installed
+        b"<html>",
+        b'{"result": "error"}',
+    ],
+)
 def test_no_broker_from_the_supervisor_says_what_to_do(monkeypatch, answer):
     def urlopen(req, timeout):
         if isinstance(answer, Exception):
