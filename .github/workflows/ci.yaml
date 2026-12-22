@@ -119,6 +119,10 @@ jobs:
             --entrypoint python3 upaq-mqtt:test -m upaq_bridge 2>&1 || true)
           echo "${out}"
           grep -q '/data/options.json not readable' <<< "${out}"
+      - name: Kernel log without gaps
+        # The kernel drops audit lines once more than ten come within five
+        # seconds; the test below would miss a denial among them
+        run: sudo sysctl -w kernel.printk_ratelimit=0
       - name: AppArmor profile
         # The runner's kernel enforces AppArmor like Home Assistant OS: the
         # whole app starts through its init under the profile, with a broker
