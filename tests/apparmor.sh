@@ -106,6 +106,8 @@ start_app() { # start_app <name> <profile or ""> : the app with fresh data
 
 echo "--- broker and console"
 tests/make-certs.sh "$certs"
+# The broker reads its certificates as its own user
+chmod 755 "$certs"
 docker run -d --name "${run}-broker" \
     -v "${PWD}/tests/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
     -v "${certs}:/mosquitto/certs:ro" "$mosquitto" > /dev/null
@@ -116,6 +118,12 @@ docker run -d --name "${run}-console" --network "container:${run}-broker" \
 containers+=("${run}-console")
 volume_from "${run}-ssl" "$certs" ca.pem
 sleep 2
+for c in broker console; do
+    if [[ "$(docker inspect -f '{{.State.Running}}' "${run}-${c}")" != true ]]; then
+        docker logs "${run}-${c}" 2>&1 | tail -n 20
+        fail "the ${c} does not run"
+    fi
+done
 
 app_log() {
     echo "--- app log"
