@@ -10,21 +10,16 @@
 #
 # Needs uv for the Python environment (.venv) and Docker for the broker and
 # the image (built for the architecture of this machine; CI builds amd64 and
-# aarch64). shellcheck and ruff come from PATH, else from a container image or
-# uvx. Only the app configuration linter (frenck/action-addon-linter) runs in
+# aarch64). shellcheck and ruff run in their pinned versions
+# (.github/scripts/pinned.sh). Only the app configuration linter (frenck/action-addon-linter) runs in
 # CI alone.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
 readonly IMAGE=upaq-mqtt:check
 readonly BROKER=upaq-mqtt-check-broker
-# Keep in step with requirements_test.txt
-# ruff in the version of requirements_test.txt, which Dependabot keeps current
-RUFF_VERSION=$(sed -n 's/^ruff==//p' requirements_test.txt)
-readonly RUFF_VERSION
 # As in CI, only with the broker: without it the broker tests are skipped
 readonly COVERAGE=(--cov=upaq_bridge --cov-report=term-missing:skip-covered --cov-fail-under=95)
-readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
 readonly MOSQUITTO_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 
 no_broker=false
@@ -61,6 +56,7 @@ run() { # run <name> <command...>
 version=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' upaq_mqtt/config.yaml)
 
 shell_scripts=(
+    .github/scripts/*.sh
     upaq_mqtt/rootfs/etc/s6-overlay/s6-rc.d/bridge/run
     upaq_mqtt/rootfs/etc/s6-overlay/s6-rc.d/bridge/finish
     scripts/check.sh
@@ -68,22 +64,10 @@ shell_scripts=(
     tests/apparmor.sh
 )
 shellcheck_run() {
-    if command -v shellcheck > /dev/null; then
-        shellcheck --shell=bash --severity=warning "${shell_scripts[@]}"
-    elif $docker; then
-        docker run --rm -v "$PWD":/mnt:ro -w /mnt "$SHELLCHECK_IMAGE" \
-            --shell=bash --severity=warning "${shell_scripts[@]}"
-    else
-        echo "neither shellcheck nor Docker" >&2
-        return 1
-    fi
+    .github/scripts/pinned.sh shellcheck --shell=bash --severity=warning "${shell_scripts[@]}"
 }
 ruff_run() {
-    if command -v ruff > /dev/null && [[ "$(ruff --version)" == "ruff $RUFF_VERSION" ]]; then
-        ruff check . && ruff format --check .
-    else
-        uvx "ruff==$RUFF_VERSION" check . && uvx "ruff==$RUFF_VERSION" format --check .
-    fi
+    .github/scripts/pinned.sh ruff check . && .github/scripts/pinned.sh ruff format --check .
 }
 venv() {
     [[ -x .venv/bin/python ]] || uv venv -q -p 3.15 .venv || return 1
