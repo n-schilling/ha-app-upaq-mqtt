@@ -159,7 +159,7 @@ uid=$(docker run --rm --entrypoint id "$image" -u upaq)
 if $apparmor; then
     bridge=$(docker top "${run}-app" -eo pid,uid,label,args | grep 'upaq_bridge' || true)
     echo "$bridge"
-    [[ "$bridge" =~ ^\ *[0-9]+\ +${uid}\ +${PROFILE}\ \(enforce\)\  ]] || fail "the bridge does not run as uid ${uid} under ${PROFILE} (enforce)"
+    [[ "$bridge" =~ ^\ *[0-9]+\ +${uid}\ +${PROFILE}\ +\(enforce\)\  ]] || fail "the bridge does not run as uid ${uid} under ${PROFILE} (enforce)"
     echo "ok: the bridge runs as upaq under ${PROFILE} (enforce)"
 else
     bridge=$(docker top "${run}-app" -eo pid,uid,args | grep 'upaq_bridge' || true)
