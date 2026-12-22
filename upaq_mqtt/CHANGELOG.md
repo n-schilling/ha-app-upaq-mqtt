@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.2] - 2026-12-22
+
+### Fixed
+
+- A damaged list of the known sensors (`/data/sensors.json`) no longer keeps the bridge from starting: it is moved to `sensors.json.broken` with a warning in the log, and the bridge writes a new one. Only a sensor removed from Protect while the app was not running then keeps its entities; delete its device in Home Assistant
+
 ## [2.6.1] - 2026-12-21
 
 ### Changed

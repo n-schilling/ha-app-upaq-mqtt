@@ -178,10 +178,32 @@ class Bridge:
 
     # --- Sensors ---------------------------------------------------------------
     def _known(self) -> set[str]:
+        """The sensors followed last time. A file with anything but a list of
+        keys is set aside. An empty answer removes nothing: only the entities
+        of sensors that left Protect since the last run then stay behind."""
         try:
-            return set(json.loads(self._store.read_text()))
-        except OSError, ValueError:
+            raw = self._store.read_bytes()
+        except FileNotFoundError:
+            return set()  # the first start
+        except OSError as err:
+            LOGGER.warning("Could not read the sensor list: %s", err)
             return set()
+        try:
+            stored: Json = json.loads(raw)
+        except ValueError:
+            stored = None
+        if isinstance(stored, list):
+            keys = [key for key in stored if isinstance(key, str)]
+            if len(keys) == len(stored):
+                return set(keys)
+        broken = self._store.with_name(f"{self._store.name}.broken")
+        try:
+            self._store.replace(broken)
+        except OSError as err:
+            LOGGER.warning("The sensor list %s is damaged and stays there: %s", self._store, err)
+        else:
+            LOGGER.warning("The sensor list %s was damaged, moved to %s", self._store, broken)
+        return set()
 
     def _forget(self, topics: list[str]) -> None:
         """Drops what the bridge holds for topics it no longer serves."""

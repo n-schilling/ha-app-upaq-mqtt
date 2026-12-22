@@ -816,3 +816,69 @@ async def test_a_command_that_fails_does_not_stop_the_queue(ctx, tmp_path):
         assert not worker.done()
     finally:
         worker.cancel()
+
+
+DAMAGED = [
+    "5",
+    "null",
+    '[["a"]]',
+    '["00005e005302", 5]',
+    '{"00005e005302": 1}',
+    '"abc"',
+    "",
+    "[",
+    b"\xff",
+]
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+async def test_a_damaged_sensor_list_is_set_aside(make, tmp_path, caplog, content):
+    raw = content if isinstance(content, bytes) else content.encode()
+    store = tmp_path / "sensors.json"
+    store.write_bytes(raw)
+    bridge, mqtt, _, boot = make()
+    await bridge.offline()  # before the first bootstrap, e.g. Protect out of reach
+    await bridge.setup(boot)
+    assert (tmp_path / "sensors.json.broken").read_bytes() == raw
+    assert json.loads(store.read_text()) == [KEY]
+    assert caplog.text.count("was damaged, moved to") == 1
+    # The sensor in Protect is served as ever, and nothing is removed
+    assert mqtt.last(f"{BASE}/co2") == "655"
+    assert {t.split("/")[1] for t in mqtt.topics() if t.startswith("up_airquality/")} == {KEY}
+    assert "" not in [value for _, value, _ in mqtt.messages]
+
+
+async def test_a_damaged_sensor_list_that_cannot_be_moved(make, tmp_path, caplog):
+    store = tmp_path / "sensors.json"
+    store.write_text("5")
+    (tmp_path / "sensors.json.broken").mkdir()  # in the way
+    bridge, mqtt, _, boot = make()
+    await bridge.setup(boot)
+    assert "is damaged and stays there" in caplog.text
+    assert mqtt.last(f"{BASE}/co2") == "655"
+    assert json.loads(store.read_text()) == [KEY]
+
+
+async def test_the_first_start_has_no_sensor_list_and_no_warning(make, tmp_path, caplog):
+    bridge, _, _, boot = make()
+    await bridge.setup(boot)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert [p.name for p in tmp_path.iterdir()] == ["sensors.json"]
+
+
+async def test_an_unreadable_sensor_list_is_not_damaged(make, tmp_path, caplog):
+    (tmp_path / "sensors.json").mkdir()  # reading it fails with an OSError, for root too
+    bridge, mqtt, _, boot = make()
+    await bridge.setup(boot)
+    assert "Could not read the sensor list" in caplog.text
+    assert "damaged" not in caplog.text
+    assert (tmp_path / "sensors.json").is_dir()
+    assert mqtt.last(f"{BASE}/co2") == "655"
+
+
+async def test_the_sensor_list_of_earlier_versions_is_read(make, tmp_path, caplog):
+    (tmp_path / "sensors.json").write_text('["00005e005301", "00005e005302"]')
+    bridge, mqtt, _, boot = make()
+    await bridge.setup(boot)
+    assert mqtt.last(d.device_topic("homeassistant", "00005e005302")) == ""
+    assert "damaged" not in caplog.text
